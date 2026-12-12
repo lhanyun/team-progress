@@ -1,0 +1,12 @@
+{
+  "records": {
+    "1000000000000000001": {
+      "status": "synced",
+      "reason_redacted": null,
+      "first_seen": "2026-11-21T09:00:04+08:00",
+      "last_attempt": "2026-11-21T09:00:04+08:00",
+      "retry_count": 0,
+      "source_commit": "（由同步任务回填）"
+    }
+  }
+}

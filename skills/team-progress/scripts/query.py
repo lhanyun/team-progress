@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Read a committed team-progress snapshot without contacting the remote."""
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from common import (
+    TeamProgressError, load_json, load_yaml_text, redact, run_git,
+    validate_date, validate_member_id, validate_record_id, write_json_atomic,
+)
+
+
+PERIOD = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+WEEKLY = re.compile(rf"weekly/({PERIOD})\.md")
+UPDATE = re.compile(rf"members/[a-z0-9][a-z0-9-]{{0,31}}/updates/({PERIOD})\.md")
+LEDGER = "actions/ledger.md"
+
+
+def snapshot(path):
+    if not path.is_dir():
+        return None
+    git_root = run_git(["rev-parse", "--show-toplevel"], cwd=path, check=False, timeout=5)
+    if git_root.returncode or Path(git_root.stdout.strip()).resolve() != path:
+        return None
+    revision = run_git(["rev-parse", "--verify", "HEAD"], cwd=path, check=False, timeout=5)
+    if revision.returncode:
+        return None
+    commit = revision.stdout.strip()
+    entries = run_git(["ls-tree", "-rz", commit], cwd=path, timeout=5).stdout.split("\0")
+    files = {entry.split("\t", 1)[1] for entry in entries if entry.startswith("100")}
+    if {"team.yaml", LEDGER} <= files:
+        return path, commit, files
+    return None
+
+
+def locate(repo, binding):
+    if repo is not None or binding.exists():
+        value = repo if repo is not None else load_json(binding, None)
+        if isinstance(value, str) and value and (result := snapshot(Path(value).expanduser().resolve())):
+            return result
+        raise TeamProgressError("已指定的数据仓无效。请提供正确的本地克隆路径，再运行 bind。")
+
+    cwd = Path.cwd().resolve()
+    git_root = run_git(["rev-parse", "--show-toplevel"], cwd=cwd, check=False, timeout=5)
+    if git_root.returncode == 0:
+        result = snapshot(Path(git_root.stdout.strip()).resolve())
+        if result:
+            return result
+    result = snapshot((cwd / "team-progress-data").resolve())
+    if result:
+        return result
+    raise TeamProgressError("没有找到已绑定的数据仓。请提供本地克隆路径，再运行 bind。")
+
+
+def dated_files(files, pattern, period):
+    matches = [(match[1], path) for path in files if (match := pattern.fullmatch(path))]
+    if not matches:
+        return []
+    selected = period or max(date for date, _ in matches)
+    return sorted(path for date, path in matches if date == selected)
+
+
+def read_file(repo, commit, path):
+    return run_git(["show", f"{commit}:{path}"], cwd=repo, timeout=5).stdout
+
+
+def resolve_member(repo, commit, query):
+    config = load_yaml_text(read_file(repo, commit, "team.yaml"))
+    if not isinstance(config, dict):
+        raise TeamProgressError("team.yaml 顶层结构须为映射。")
+    members = config.get("members") or []
+    if not isinstance(members, list) or any(
+        not isinstance(member, dict) or not isinstance(member.get("member_id"), str)
+        for member in members
+    ):
+        raise TeamProgressError("team.yaml 的成员名册格式无效。")
+    if any(member["member_id"] == query for member in members):
+        return query
+    matches = [member["member_id"] for member in members if member.get("name") == query]
+    if len(matches) != 1:
+        raise TeamProgressError("成员姓名没有唯一匹配。请提供 member_id。")
+    return matches[0]
+
+
+def select_files(args, repo, commit, files):
+    if args.mode == "actions":
+        return [LEDGER]
+    if args.mode == "meeting":
+        path = f"meetings/{args.record}.md"
+        return [path] if path in files else []
+    if args.mode == "weekly":
+        return dated_files(files, WEEKLY, args.period)
+    if args.mode == "member":
+        member = resolve_member(repo, commit, args.member)
+        validate_member_id(member)
+        paths = [path for path in files if path.startswith(f"members/{member}/")]
+        return dated_files(paths, UPDATE, args.period)
+    return (
+        dated_files(files, WEEKLY, args.period)
+        + dated_files(files, UPDATE, args.period)
+        + [LEDGER]
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("bind", "recent", "weekly", "member", "actions", "meeting"))
+    parser.add_argument("--repo", help="本地数据仓克隆路径")
+    parser.add_argument("--period", help="更新期起始日 YYYY-MM-DD")
+    parser.add_argument("--member", help="成员姓名或 ID")
+    parser.add_argument("--record", help="会议记录 ID")
+    args = parser.parse_args()
+    if args.mode == "bind" and not args.repo:
+        parser.error("bind 需要 --repo")
+    if args.mode == "member" and not args.member:
+        parser.error("member 需要 --member")
+    if args.mode == "meeting" and not args.record:
+        parser.error("meeting 需要 --record")
+
+    binding = Path.home() / ".team-progress" / "data-repo.json"
+    os.environ["GIT_NO_LAZY_FETCH"] = "1"
+    try:
+        if args.period:
+            validate_date(args.period)
+        if args.record:
+            validate_record_id(args.record)
+        repo, commit, files = locate(args.repo, binding)
+        if args.mode == "bind":
+            binding.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(binding, str(repo))
+            print(json.dumps({"repo": str(repo), "commit": commit}, ensure_ascii=False))
+            return 0
+
+        paths = select_files(args, repo, commit, files)
+        selected = paths[:8]
+        if args.mode == "recent" and LEDGER not in selected:
+            selected[-1] = LEDGER
+        documents = []
+        for path in selected:
+            raw = read_file(repo, commit, path)
+            limit = 2000 if args.mode == "recent" and UPDATE.fullmatch(path) else 8000
+            documents.append({"path": path, "text": redact(raw[:limit]), "truncated": len(raw) > limit})
+        result = {
+            "commit": commit,
+            "documents": documents,
+            "omitted_files": len(paths) - len(selected),
+        }
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    except (OSError, ValueError, TeamProgressError) as exc:
+        print(redact(str(exc)), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

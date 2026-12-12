@@ -1,0 +1,64 @@
+---
+name: team-progress
+description: 团队目标与进展跟进。用于快速查询近期进展、成员更新、组周报、行动项和已归档组会纪要，以及初始化数据仓、校验成员提交、同步会议和生成周报。适用于师生及管理者与成员等团队。
+---
+
+# team-progress · 团队目标与进展跟进
+
+一套可安装、可移植的团队跟进 Skill：数据落在团队私有 Git 仓库（数据仓库），本 Skill 只提供流程、模板与脚本，不含任何团队数据或密钥。
+
+## 适用场景
+
+- 负责人（导师/管理者）为成员设定阶段目标，跟进进展、阻塞与逾期
+- 成员在本地数据仓填写本期进展，校验后直接推送
+- 定时同步腾讯会议组会智能纪要，提炼决议、待确认问题与行动项
+- 定时从固定 Git 版本读取已提交数据，生成组周报
+
+## 数据归属（重要）
+
+| 仓库 | 存放内容 |
+|---|---|
+| Skill 源码仓库（本仓库） | SKILL.md、references/、templates/、scripts/、examples/、host-adapters/、docs/ |
+| 团队数据仓库（独立私有 Git 仓库） | team.yaml、members/、meetings/、actions/、weekly/ 与两个 _state.json 状态文件 |
+
+密钥只存放宿主凭证配置，禁止写入 Git、日志或 Skill 文件。
+
+## 日常问答 SOP
+
+用户引用本 Skill 查询已有数据时，先按下表执行 **一次**查询，再直接回答。`scripts/query.py` 相对于本 Skill 的 `SKILL.md` 定位。在任意工作区用其绝对路径执行 `python3 <Skill 根目录>/scripts/query.py …`。此流程跳过安装标记、项目记忆、初始化检查和调度说明。
+
+| 用户想查 | 参数 |
+|---|---|
+| 最近有什么进展、有什么新变化 | `recent`，读取最近一期周报、最新一期成员更新及已确认行动项台账 |
+| 最新周报、指定期周报 | `weekly`，指定期时加 `--period YYYY-MM-DD`（期起始日） |
+| 某个成员的进展或阻塞 | `member --member '<姓名或 member_id>'`，指定期时加 `--period YYYY-MM-DD` |
+| 待办、逾期、行动项状态 | `actions`，按问题筛台账。未完成状态为 `open`、`in_progress`、`blocked` |
+| 指定记录的已归档纪要 | `meeting --record <会议记录ID>`；只有会议主题或会议号时，先请用户提供归档记录 ID |
+
+1. 路径优先级为本次明确指定的 `--repo`、本机绑定、当前 Git 根目录、当前目录下的 `team-progress-data`。每次查询只读本地已提交的 `HEAD`。明确要求同步、生成或修改数据时，按相应流程处理；查询本身无需拉取、触发任务或连接服务。
+2. 根据返回的 `documents` 给出简短结论和源文件路径。标明周报或更新的期起始日，区分“没有提交的更新”和“没有进展”。若为空，直接报告当前快照缺少该数据。若出现 `truncated` 或 `omitted_files`，说明本次覆盖范围；必要时按具体成员、周报或会议查询。
+3. 定位失败或绑定失效时，停下来只问一次本地克隆路径。用户确认路径后运行 `python3 <Skill 根目录>/scripts/query.py bind --repo '<本地克隆的绝对路径>'`，再查询。绑定记录位于本机 `~/.team-progress/data-repo.json`，后续会话和 Skill 升级复用。切换默认团队时重新绑定，单次指定用 `--repo`。
+
+## 四条流程
+
+| 流程 | 入口文档 | 脚本 |
+|---|---|---|
+| 1. 前置校验与初始化 | references/init.md | scripts/preflight.py、scripts/create_data_repo.py（默认路径建仓）、scripts/init_repo.py、scripts/first_push.py |
+| 2. 成员信息、阶段目标与进展 | references/member-updates.md | scripts/check_update.py |
+| 3a. 组会同步（纪要归档/待办入账） | references/meeting-sync.md | （宿主执行，状态写 meetings/_state.json） |
+| 3b. 组周报 | references/weekly-report.md | scripts/render_weekly.py |
+
+数据仓库契约（目录、ID、命名、状态、推送协议）：references/data-conventions.md。
+宿主适配（凭证/MCP/调度/成员提交入口）：references/host-adapters.md。
+
+## 首次配置团队数据仓
+
+1. 按 [初始化流程](references/init.md) 选定数据仓，执行前置校验（GAP=0），完成克隆、初始化、首推及日常问答绑定。
+2. 需要配置调度或会议接入时，按 [宿主适配契约](references/host-adapters.md) 处理当前环境。启用组会同步时，按 [会议流程](references/meeting-sync.md) 探测读取通道，单独报告会议是否就绪。
+
+## 示例
+
+- examples/teacher-student/ —— 师生示例（导师/学生）
+- examples/manager-member/ —— 管理者—成员示例
+
+两套示例使用同一套实现，仅配置不同，用于验收「同一套 Skills 分别载入」。

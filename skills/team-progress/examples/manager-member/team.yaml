@@ -1,0 +1,31 @@
+team:
+  name: 产品交付小组
+  timezone: Asia/Shanghai
+  roles: {lead: 负责人, member: 成员}
+  cadence:
+    update: weekly
+
+members:
+  - member_id: carol
+    name: 陈晓
+    git_identities: [carol@example.com]
+    accounts: [carol-gh]
+  - member_id: dave
+    name: 赵远
+    git_identities: [dave@example.com]
+    accounts: [dave-gh]
+
+info_dimensions:
+  - {key: duty, label: 职责, required: true}
+  - {key: stage, label: 当前阶段, required: false}
+
+integrations:
+  tencent_meeting:
+    enabled: true
+    selector: 产品周会
+
+state:
+  initialized_at: null
+  tasks:
+    meeting_sync: pending_manual
+    weekly_report: pending_manual

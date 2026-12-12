@@ -1,0 +1,44 @@
+# team-progress
+
+- Repository: https://github.com/lhanyun/team-progress.git
+- Distribution: https://raw.githubusercontent.com/lhanyun/team-progress
+- Release ref: refs/heads/release
+- Installer: host-adapters/workbuddy/install.sh
+
+## 安装
+
+用户要求安装时，执行下面的一段命令。它以匿名 Git 解析 release 到完整 SHA 从固定提交下载安装器，并由安装器校验 FETCH_HEAD、运行自检和落盘。公开安装不读取本机凭据或令牌。
+
+目录选择依次使用显式 --skills-dir、环境变量 WORKBUDDY_SKILLS_DIR，或 WorkBuddy 候选目录。候选无效或歧义时，按安装器提示请用户确认。目标已安装同一 SHA 时复用，升级覆盖需确认后显式使用 --force。
+
+安装完成后核对 .team-progress-install 的 commit，并汇报安装位置与版本。此流程只安装 Skill。用户另外要求首次配置时，再读取 skills/team-progress/references/init.md；此时才处理数据仓、凭证和任务。
+
+GitHub 请求失败时报告具体原因和失败步骤。无法读取 raw 时，如果用户同意使用 Git 且 release 分支可匿名读取，可把 release 浅克隆到临时目录，确认其 HEAD 是本次解析的完整 SHA，从该提交执行安装器。若用户已提供可信克隆，也可用 --src 加固定 SHA 安装。版本无法确定时停止。
+
+## 终端命令
+
+
+```bash
+(
+  # team-progress 等价 Shell 命令（与 README.md / llms.txt 同步修改）
+  set -eu
+  SOURCE="https://github.com/lhanyun/team-progress.git"
+  RAW="https://raw.githubusercontent.com/lhanyun/team-progress"
+  INSTALLER="host-adapters/workbuddy/install.sh"
+  die() { printf '安装未完成：%s\n' "$*" >&2; exit 1; }
+  for command_name in git python3 curl; do
+    command -v "$command_name" >/dev/null || die "缺少 $command_name。"
+  done
+  export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false
+  REF="$(git -c credential.helper= ls-remote --exit-code "$SOURCE" refs/heads/release)" ||
+    die "无法读取 release 分支，请检查 GitHub 网络或发布状态。"
+  SHA="$(printf '%s\n' "$REF" | awk '$2 == "refs/heads/release" {print $1}')"
+  case "$SHA" in *[!0-9a-f]*|"") die "发布提交 SHA 不合法。" ;; esac
+  [ "${#SHA}" -eq 40 ] || die "发布提交 SHA 不是 40 位。"
+  TMP="$(mktemp)" || die "mktemp 失败。"
+  trap 'rm -f "$TMP"' EXIT
+  curl -q -fLsS --proto '=https' --proto-redir '=https' --max-redirs 5 --max-time 30 \
+    "$RAW/$SHA/$INSTALLER" -o "$TMP" || die "无法下载发布提交的安装器。"
+  bash "$TMP" --src "$SOURCE" --ref "$SHA"
+)
+```

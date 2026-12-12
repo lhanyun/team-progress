@@ -1,0 +1,35 @@
+{
+  "$comment": "WorkBuddy 定时任务模板。注册时读取 team.yaml 的 team.timezone 和 team.cadence，按团队配置覆盖默认 cron；按名称新增或更新，导入失败时提供手动配置。",
+  "tasks": [
+    {
+      "name": "team-progress-meeting-sync",
+      "enabled": true,
+      "schedule": {
+        "type": "cron",
+        "cron": "0 9 * * *",
+        "timezone": "Asia/Shanghai"
+      },
+      "action": {
+        "type": "skill-flow",
+        "skill": "team-progress",
+        "flow": "meeting-sync",
+        "instruction": "从已安装的 team-progress 读取 references/meeting-sync.md 和 host-adapters/workbuddy/mcp.md。按实际环境验证读取通道和会议配置，优先按 meeting_number 精确匹配，留空时使用 selector。未就绪只报告诊断。就绪后按同步水位发现增量、以 record_file_id 去重，读取并过滤纪要后归档到 meetings/。行动项经负责人确认后才写 actions/ledger.md。"
+      }
+    },
+    {
+      "name": "team-progress-weekly-report",
+      "enabled": true,
+      "schedule": {
+        "type": "cron",
+        "cron": "0 8 * * 1",
+        "timezone": "Asia/Shanghai"
+      },
+      "action": {
+        "type": "skill-flow",
+        "skill": "team-progress",
+        "flow": "weekly-report",
+        "instruction": "按 references/weekly-report.md 取回数据仓远端默认分支（pull --rebase）。默认运行 render_weekly.py --repo <本地数据仓> --previous-period 生成上一完整周期；team.cadence.weekly_report_period 为 current 时改为生成当期。按周期基线检查 Git 增量并基于固定快照生成报告，提交推送只写 weekly/；读失败时保留最近成功报告并记录 last_error。"
+      }
+    }
+  ]
+}

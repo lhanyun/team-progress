@@ -1,0 +1,32 @@
+team:
+  name: 智能体研究小组
+  timezone: Asia/Shanghai
+  roles: {lead: 导师, member: 学生}
+  cadence:
+    update: weekly
+
+members:
+  - member_id: alice
+    name: 李知
+    git_identities: [alice@example.com]
+    accounts: [alice-gh]
+  - member_id: bob
+    name: 王行
+    git_identities: [bob@example.com]
+    accounts: [bob-gh]
+
+info_dimensions:
+  - {key: research_direction, label: 研究方向, required: true}
+  - {key: duty, label: 职责, required: false}
+  - {key: stage, label: 当前阶段, required: false}
+
+integrations:
+  tencent_meeting:
+    enabled: true
+    selector: 智能体研究小组周会
+
+state:
+  initialized_at: null
+  tasks:
+    meeting_sync: pending_manual
+    weekly_report: pending_manual
