@@ -29,7 +29,7 @@ python3 scripts/create_data_repo.py --create --name team-progress-data --expect-
 
 数据仓库克隆后，和负责人确认四项：
 
-1. **成员名册**：每个人的稳定 `member_id`、姓名、Git 提交邮箱（`git_identities`），以及对数据仓的普通推送权限。
+1. **成员名册**：只需姓名，例如 `members: [张三, 李四]`。初始化会分配稳定编号并保存到 `team.yaml`；已有编号继续使用，同名请补充区分信息。数据仓推送权限由 Git 托管方配置。
 2. **成员目标**：负责人维护 `members/<member_id>/goals.md` 中的目标、期限和验收标准。
 3. **会议号**：优先填写 `integrations.tencent_meeting.meeting_number`（有引号的会议号）；需要关联每场号码会变化的系列会议时，留空并使用 `selector` 填主题关键词或系列会议 ID。
 4. **定时周期**：确认团队时区（默认 `Asia/Shanghai`）、周更新节奏、成员截止时间、组会和周报 cron。默认周一生成上一完整周期的周报；若安排在当周截止后出当期周报，设 `team.cadence.weekly_report_period: current`。
@@ -91,7 +91,7 @@ python3 scripts/init_repo.py --repo <数据仓库本地路径> \
 规则（存在即跳过，只补缺失）：
 
 - `team.yaml`、`members/<id>/{profile.md,goals.md,updates/README.md}`、`meetings/`、`actions/ledger.md`、`weekly/`、两个 `_state.json`：缺失才创建，**模板绝不覆盖用户数据**。提交 README 后，成员首次克隆就能看到 `updates/` 及填写说明。
-- 名册变更后重跑：只为新成员补目录；已有成员数据一律保留。
+- 名册变更后重跑，只为新成员补目录。直接追加姓名即可，改显示名时编辑该成员记录的 `name`，保留已分配编号。已有成员数据一律保留。
 - `state.initialized_at` 仅首次写入；任务以任务名为准去重，不重复注册。
 - `--default-branch` 优先级：显式参数 > 探测值（`origin/HEAD`）> 通用「默认分支」文案；仅用于输出指引文案，不改变仓库内容。
 - 任何一步失败修复后重跑继续，不产生重复目录/数据/任务。

@@ -280,7 +280,8 @@ def _split_flow(text: str):
 def _parse_scalar(text: str):
     text = text.strip()
     if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
-        return text[1:-1]
+        value = text[1:-1]
+        return value.replace("''", "'") if text[0] == "'" else value
     if text in ("null", "~", ""):
         return None
     if text == "true":
@@ -506,15 +507,6 @@ def detect_default_branch(url: str, timeout: float = 45.0):
 class Member:
     member_id: str
     name: str = ""
-    git_identities: list = field(default_factory=list)
-    accounts: list = field(default_factory=list)
-
-    def check(self):
-        validate_member_id(self.member_id)
-        if not self.git_identities:
-            raise ConfigError(
-                "成员 %s 未配置 git_identities（用于以 Git 身份匹配成员）" % self.member_id
-            )
 
 
 @dataclass
@@ -533,14 +525,6 @@ class TeamConfig:
             if m.member_id == member_id:
                 return m
         return None
-
-    def email_to_member(self):
-        mapping = {}
-        for m in self.members:
-            for email in m.git_identities:
-                mapping.setdefault(str(email).strip().lower(), m.member_id)
-        return mapping
-
 
 def load_team_config(repo: Path) -> TeamConfig:
     path = Path(repo) / TEAM_YAML
@@ -574,19 +558,15 @@ def parse_team_config(text: str) -> TeamConfig:
     seen = set()
     for item in raw.get("members") or []:
         if not isinstance(item, dict):
-            raise ConfigError("members 列表项须为映射")
+            raise ConfigError("名册尚未分配成员编号，请先运行 scripts/init_repo.py。")
         mid = str(item.get("member_id") or "")
+        if not mid:
+            raise ConfigError("名册尚未分配成员编号，请先运行 scripts/init_repo.py。")
+        validate_member_id(mid)
         if mid in seen:
             raise ConfigError("member_id 重复: %r" % mid)
         seen.add(mid)
-        member = Member(
-            member_id=mid,
-            name=str(item.get("name") or mid),
-            git_identities=[str(x) for x in (item.get("git_identities") or [])],
-            accounts=[str(x) for x in (item.get("accounts") or [])],
-        )
-        member.check()
-        members.append(member)
+        members.append(Member(member_id=mid, name=str(item.get("name") or mid)))
 
     integrations = raw.get("integrations") or {}
     tm = integrations.get("tencent_meeting") or {}

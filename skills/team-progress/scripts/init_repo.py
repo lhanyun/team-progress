@@ -17,6 +17,8 @@ references/data-conventions.md §推送协议 由宿主执行。
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from itertools import count
 import json
 import re
 import sys
@@ -39,6 +41,7 @@ from common import (  # noqa: E402
     redact,
     run_git,
     utc_now_iso,
+    validate_member_id,
     write_json_atomic,
 )
 
@@ -152,28 +155,100 @@ def ensure_member_file(repo: Path, rel: str, content: str, plan):
     plan.append({"item": rel, "action": "created", "note": "按团队配置渲染"})
 
 
-def validate_roster(raw: dict) -> list:
-    """解析并校验名册；返回成员列表（member_id/name/git_identities/accounts）。"""
+def normalize_roster(raw: dict, repo: Path):
+    """接受姓名或现有记录，按现有成员编号和目录避免冲突。"""
+    entries = raw.get("members", [])
+    if entries is None:
+        entries = []
+    if not isinstance(entries, list):
+        raise ConfigError("members 须为姓名列表。")
+
     members = []
     seen = set()
-    for item in raw.get("members") or []:
+    for entry in entries:
+        item = {"name": entry} if isinstance(entry, str) else entry
         if not isinstance(item, dict):
-            raise ConfigError("members 列表项须为映射")
+            raise ConfigError("名册须填写成员姓名。")
         mid = str(item.get("member_id") or "")
-        if not re.match(r"^[a-z0-9][a-z0-9-]{0,31}$", mid):
-            raise ConfigError("member_id 非法: %r（须匹配 ^[a-z0-9][a-z0-9-]{0,31}$）" % mid)
-        if mid in ("team", "members", "meetings", "actions", "weekly", "_state"):
-            raise ConfigError("member_id 与保留名冲突: %r" % mid)
-        if mid in seen:
-            raise ConfigError("member_id 重复: %r" % mid)
-        seen.add(mid)
-        members.append({
-            "member_id": mid,
-            "name": str(item.get("name") or mid),
-            "git_identities": [str(x) for x in (item.get("git_identities") or [])],
-            "accounts": [str(x) for x in (item.get("accounts") or [])],
-        })
+        name = item.get("name") or mid
+        if not isinstance(name, str) or not name.strip() or len(name.splitlines()) != 1:
+            raise ConfigError("成员姓名须为非空的单行文本。")
+        if mid:
+            validate_member_id(mid)
+            if mid in seen:
+                raise ConfigError("member_id 重复: %r" % mid)
+            seen.add(mid)
+        members.append({**item, "member_id": mid, "name": name.strip()})
+
+    names = Counter(member["name"] for member in members)
+    member_dir = repo / MEMBERS_DIR
+    previous = roster_ids_at_head(repo) if any(not member["member_id"] for member in members) else {}
+    used = seen | set(previous.values())
+    if member_dir.is_dir():
+        used.update(path.name for path in member_dir.iterdir())
+    high = max((int(mid.split("-")[1]) for mid in used if re.fullmatch(r"member-[0-9]+", mid)), default=0)
+    numbering = count(high + 1)
+    for member in members:
+        if not member["member_id"]:
+            if names[member["name"]] > 1:
+                raise ConfigError("同名成员 %r 请先在姓名中加区分信息。" % member["name"])
+            confirmed_id = previous.get(member["name"])
+            if confirmed_id and confirmed_id not in seen:
+                member["member_id"] = confirmed_id
+                seen.add(confirmed_id)
+            else:
+                member["member_id"] = "member-%03d" % next(numbering)
     return members
+
+
+def roster_ids_at_head(repo: Path):
+    """重新提交姓名列表时，复用已提交名册中唯一匹配的成员编号。"""
+    previous = run_git(["show", "HEAD:team.yaml"], cwd=repo, check=False)
+    if previous.returncode:
+        return {}
+    raw = load_yaml_text(previous.stdout)
+    if not isinstance(raw, dict) or not isinstance(raw.get("members"), list):
+        return {}
+    pairs = [
+        (item["name"].strip(), item["member_id"]) for item in raw["members"]
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("member_id"), str)
+    ]
+    names = Counter(name for name, _ in pairs)
+    result = {}
+    for name, mid in pairs:
+        if names[name] == 1:
+            validate_member_id(mid)
+            result[name] = mid
+    return result
+
+
+def roster_value(value):
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {roster_value(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(roster_value, value)) + "]"
+    if value is None or isinstance(value, bool):
+        return json.dumps(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def assign_roster_ids(path: Path, members):
+    """只改名册区段，保留其它团队配置和已有成员记录。"""
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if re.match(r"^members\s*:", line)]
+    if len(starts) != 1:
+        raise ConfigError("请在 team.yaml 顶层保留一个 members 区段。")
+    start = starts[0]
+    end = start + 1
+    while end < len(lines) and (lines[end].startswith((" ", "#")) or not lines[end].strip()):
+        end += 1
+    while end > start + 1 and (lines[end - 1].lstrip().startswith("#") or not lines[end - 1].strip()):
+        end -= 1
+    block = ["members:\n"]
+    for member in members:
+        block.append(f"  - member_id: {member['member_id']}\n")
+        block.extend(f"    {key}: {roster_value(value)}\n" for key, value in member.items() if key != "member_id")
+    path.write_text("".join([*lines[:start], *block, *lines[end:]]), encoding="utf-8")
 
 
 def update_team_yaml_state(repo: Path, initialized_at, task_statuses: dict) -> list:
@@ -301,7 +376,9 @@ def main():
         return 2
 
     try:
-        members = validate_roster(raw)
+        members = normalize_roster(raw, repo)
+        if any(not isinstance(item, dict) or not item.get("member_id") for item in raw.get("members") or []):
+            assign_roster_ids(team_yaml, members)
     except ConfigError as exc:
         print("错误: 名册校验失败: %s" % exc, file=sys.stderr)
         return 2
@@ -370,6 +447,7 @@ def main():
         print(json.dumps({
             "repo": str(repo),
             "members": [m["member_id"] for m in members],
+            "roster": [{"name": m["name"], "member_id": m["member_id"]} for m in members],
             "plan": plan,
             "created_count": len(created),
             "kept_count": len(plan) - len(created),
@@ -382,7 +460,7 @@ def main():
             note = "（%s）" % p["note"] if p["note"] else ""
             print("  %-8s %s %s" % (p["action"], p["item"], note))
         print("小计: created=%d kept=%d" % (len(created), len(plan) - len(created)))
-        print("成员名册: %s" % (", ".join(m["member_id"] for m in members) or "（空）"))
+        print("成员名册: %s" % (", ".join(f"{m['name']} ({m['member_id']})" for m in members) or "（空）"))
         print("默认分支: %s（首推与推送口径见 references/data-conventions.md §推送协议）"
               % (default_branch or "未探测到，按通用「默认分支」处理"))
         print(branch_protection_guide(default_branch))

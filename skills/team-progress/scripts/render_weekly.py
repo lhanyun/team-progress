@@ -12,7 +12,7 @@
   - 报告文件不含易变字段（生成时间只存 _state.json），因此同周期、无新内容提交
     重跑时 weekly/<期>.md 字节一致（AC 证据：cmp / SHA-256）。
   - 读取失败：保留最近成功报告不动，错误写入 _state.json 的 last_error（N2）。
-  - 按 Git 增量检查成员进度提交的邮箱、路径和删除操作。
+  - 按 Git 增量定位变更的成员进度文件，并检查路径和删除操作。
 
 用法：
   render_weekly.py --repo <path> [--at YYYY-MM-DD] [--period YYYY-MM-DD]
@@ -48,7 +48,7 @@ from common import (  # noqa: E402
     safe_path,
 )
 from mcp_call import register_secrets  # noqa: E402
-from check_update import changed_files, update_permission  # noqa: E402
+from check_update import changed_files, update_path_allowed  # noqa: E402
 
 
 def latest_content_commit(repo: Path, ref: str):
@@ -65,39 +65,31 @@ def file_at(repo: Path, ref: str, path: str):
     return proc.stdout
 
 
-def member_commits(repo: Path, baseline: str, c_t: str):
-    """提交明细区间 (baseline, C_t] 的 members/ 非合并提交（N3）。"""
-    rng = ("%s..%s" % (baseline, c_t)) if baseline else c_t
-    proc = run_git(["log", "--no-merges", "--format=%H%x00%ae%x00%ce%x00%s", rng, "--", "members/"], cwd=repo)
-    out = []
-    for line in proc.stdout.splitlines():
-        parts = line.split("\x00", 3)
-        if len(parts) == 4:
-            sha, author, committer, subject = parts
-            out.append({"sha": sha, "email": author.strip().lower(),
-                        "committer": committer.strip().lower(), "subject": subject})
-    return out
-
-
-def audit_updates(repo, config, commits):
-    """检查已推送的进度提交。老师单独维护 goals.md 等提交不计入。"""
-    checked = flagged = 0
-    warnings = []
-    for commit in commits:
-        sha = commit["sha"]
+def member_commits(repo: Path, config, baseline: str, source_commit: str):
+    """以变更的 updates 路径归属提交，且略过 README 和其它脚手架。"""
+    revision_range = f"{baseline}..{source_commit}" if baseline else source_commit
+    candidates = run_git(["log", "--no-merges", "--format=%H%x00%s", revision_range,
+                          "--", "members/"], cwd=repo).stdout.splitlines()
+    names = {member.member_id: member.name for member in config.members}
+    commits, warnings = [], []
+    flagged = 0
+    for candidate in candidates:
+        sha, subject = candidate.split("\x00", 1)
         changes = changed_files(repo, None, sha)
-        if not any(path.startswith("members/") and "/updates/" in path
-                   and not path.endswith("/updates/README.md") for _, path in changes):
+        updates = []
+        for status, path in changes:
+            parts = path.split("/")
+            if len(parts) >= 4 and parts[0] == "members" and parts[2] == "updates" and parts[3:] != ["README.md"]:
+                updates.append((status, path, parts[1]))
+        if not updates:
             continue
-        checked += 1
-        reasons = [(update_permission(config, commit["email"], commit["committer"], path, status), path)
-                   for status, path in changes]
-        if any(reason for reason, _ in reasons):
+        labels = {names.get(member_id) or member_id for _, _, member_id in updates}
+        commits.append({"sha": sha, "member_label": "、".join(sorted(labels)), "subject": subject})
+        invalid_paths = [path for status, path in changes if not update_path_allowed(config, path, status)]
+        if invalid_paths:
             flagged += 1
-            for reason, path in reasons:
-                if reason:
-                    warnings.append("- WARN: %s · %s · %s" % (reason, sha[:10], path))
-    return ["- 成员进度提交审计: %d 项，%d 项需复核" % (checked, flagged), *warnings]
+            warnings.extend("- WARN: path_forbidden · %s · %s" % (sha[:10], path) for path in invalid_paths)
+    return commits, ["- 成员进度提交审计: %d 项，%d 项需复核" % (len(commits), flagged), *warnings]
 
 
 def render_report(config, period: date, c_t, baseline, updates, ledger, commits, audit_lines, unscheduled_count):
@@ -200,7 +192,7 @@ def render_report(config, period: date, c_t, baseline, updates, ledger, commits,
         for c in commits:
             lines.append("- %s %s %s" % (c["sha"][:10], c["member_label"], c["subject"]))
     else:
-        lines.append("-（区间内无 members/ 提交）")
+        lines.append("-（区间内无成员进度文件提交）")
     lines.append("")
 
     lines.append("## 诊断")
@@ -293,13 +285,8 @@ def main():
         ledger_text = file_at(repo, c_t, "actions/ledger.md")
         ledger = parse_ledger_text(ledger_text or "")
 
-        # 提交明细（N3）
-        commits = member_commits(repo, baseline, c_t) if c_t else []
-        email_map = config.email_to_member()
-        for c in commits:
-            c["member_label"] = email_map.get(c["email"]) or ("未登记:%s" % c["email"])
-
-        audit_lines = audit_updates(repo, config, commits)
+        # Git 变更来自区间，进度正文始终来自已固定的本期文件。
+        commits, audit_lines = member_commits(repo, config, baseline, c_t)
 
         unscheduled = sum(1 for item in ledger if not item["due"] and item["status"] not in ("done", "cancelled"))
 

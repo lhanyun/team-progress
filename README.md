@@ -35,7 +35,7 @@
 )
 ```
 
-安装后按[首次配置](skills/team-progress/references/init.md)设置团队数据仓、名册、目标、会议和调度。
+安装后按[首次配置](skills/team-progress/references/init.md)设置团队数据仓、名册、目标、会议和调度。名册只需填写姓名，初始化会分配成员编号。
 
 ## 使用说明
 

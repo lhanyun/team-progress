@@ -11,10 +11,7 @@ team:
     weekly_report: "0 8 * * 1"          # 周报 cron（团队时区）
     weekly_report_period: previous      # previous = 上一完整周期；current = 当期
 
-members: []                            # 名册：member_id 稳定且绑定 Git 身份；改名单只增改，不改已有 member_id
-#  - member_id: alice
-#    name: Alice
-#    git_identities: [alice@example.com]   # commit author/committer 邮箱
+members: []                            # 示例 [张三, 李四]，初始化会保存成员编号
 
 info_dimensions:                        # 成员档案维度，可按团队增删
   - {key: research_direction, label: 研究方向, required: false}

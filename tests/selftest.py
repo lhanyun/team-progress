@@ -613,7 +613,7 @@ def test_b5_empty_repo_first_push(tmp):
     updates_dir = fresh / "members/alice/updates"
     guide = updates_dir / "README.md"
     check("B5-e 无实际进度时重新克隆仍能取得 updates 目录及本人填写示例",
-          guide.is_file() and "member: alice" in guide.read_text(encoding="utf-8")
+          guide.is_file() and "G-alice-01" in guide.read_text(encoding="utf-8")
           and sorted(path.name for path in updates_dir.iterdir()) == ["README.md"])
     custom_guide = "团队自定义填写说明\n"
     update = updates_dir / "2026-11-23.md"
@@ -922,32 +922,67 @@ def test_f1_direct_updates(tmp):
     commit_all(repo, "init: member update guides")
     base = git("rev-parse", "HEAD", cwd=repo).stdout.strip()
     update = repo / "members/alice/updates/2026-11-23.md"
-    write(update, update_file("alice", "2026-11-23", ["G-alice-01"]))
-    commit_all(repo, "alice: update 2026-11-23", email="alice@example.com", name="Alice")
+    progress = update_file("alice", "2026-11-23", ["G-alice-01"])
+    progress = progress.replace("member: alice\nperiod: 2026-11-23\n", "")
+    write(update, progress)
+    commit_all(repo, "first weekly progress", email="unregistered@example.com", name="Unknown")
     p = run_py("check_update.py", "--repo", repo, "--base", base, "--at", "2026-11-26")
-    check("F1-a 本人本期直推校验无需 PR 参数", p.returncode == 0, p.stdout)
+    check("F1-a 目录和周进度格式正确时不依赖 Git 作者邮箱及冗余头部",
+          p.returncode == 0, p.stdout + p.stderr)
 
     p = run_py("render_weekly.py", "--repo", repo, "--at", "2026-11-30",
                "--previous-period", "--dry-run")
-    check("F1-b 周一汇总上一周期，直接提交进入报告",
+    check("F1-b 周报按变更目录归给 Alice，忽略 README 和 Git 邮箱",
           p.returncode == 0 and "2026-11-23 ~ 2026-11-29" in p.stdout
-          and "1 项，0 项需复核" in p.stdout and "alice: update 2026-11-23" in p.stdout
-          and "疑似直推" not in p.stdout, p.stderr)
+          and "1 项，0 项需复核" in p.stdout and "Alice first weekly progress" in p.stdout
+          and "unregistered@example.com" not in p.stdout, p.stderr)
 
     later = git("rev-parse", "HEAD", cwd=repo).stdout.strip()
-    write(update, update.read_text() + "\n")
-    commit_all(repo, "change another member", email="unknown@example.com", name="Unknown")
+    write(update, progress + "\n")
+    write(repo / "members/alice/goals.md", ALICE_GOALS + "\n")
+    commit_all(repo, "weekly update with out-of-scope goals change")
     p = run_py("check_update.py", "--repo", repo, "--base", later, "--at", "2026-11-26")
-    check("F1-c 冒用另一个成员的更新目录被拒绝", p.returncode == 1 and "identity_mismatch" in p.stdout)
+    check("F1-c 校验仍会阻止进度提交一并修改目标",
+          p.returncode == 1 and "path_forbidden" in p.stdout and "goals.md" in p.stdout)
     p = run_py("render_weekly.py", "--repo", repo, "--period", "2026-11-23", "--dry-run")
-    check("F1-d 已推送的邮箱异常按 Git 证据列诊断",
-          p.returncode == 0 and "2 项，1 项需复核" in p.stdout and "WARN: identity_mismatch" in p.stdout)
+    check("F1-d 周报按提交和路径诊断越界",
+          p.returncode == 0 and "2 项，1 项需复核" in p.stdout and "WARN: path_forbidden" in p.stdout)
 
     git("rm", "-q", str(update), cwd=repo)
     commit_all(repo, "unexpected update deletion", email="alice@example.com", name="Alice")
     p = run_py("render_weekly.py", "--repo", repo, "--period", "2026-11-23", "--dry-run")
     check("F1-e 进度删除触发路径诊断",
           p.returncode == 0 and "3 项，2 项需复核" in p.stdout and "WARN: path_forbidden" in p.stdout)
+
+
+def test_name_only_roster(tmp):
+    repo = new_repo(tmp, "name-only-roster", team_yaml="team: {name: Roster}\nmembers: [张三, 李四]\n")
+    first = run_py("init_repo.py", "--repo", repo, "--json")
+    assert first.returncode == 0, first.stderr
+    roster = json.loads(first.stdout)["roster"]
+    check("名册仅有姓名时保存稳定编号并建立成员说明",
+          roster == [{"name": "张三", "member_id": "member-001"},
+                     {"name": "李四", "member_id": "member-002"}]
+          and (repo / "members/member-002/updates/README.md").is_file(), first.stdout[:150])
+    config = repo / "team.yaml"
+    saved = config.read_bytes()
+    rerun = run_py("init_repo.py", "--repo", repo, "--json")
+    check("姓名名册重跑不重新分配或修改配置",
+          rerun.returncode == 0 and json.loads(rerun.stdout)["created_count"] == 0 and config.read_bytes() == saved)
+    commit_all(repo, "initialize names")
+    data = config.read_text()
+    before = data[:data.index("members:")]
+    after = data[data.index("state:"):]
+    write(config, before + "members: [李四, 张三, 'O''Connor #3']\n\n" + after)
+    append = run_py("init_repo.py", "--repo", repo, "--json")
+    assert append.returncode == 0, append.stderr
+    ids = {member.name: member.member_id for member in common.load_team_config(repo).members}
+    check("姓名名单顺序变化后复用已有编号，新人只补自己的目录",
+          ids == {"李四": "member-002", "张三": "member-001", "O'Connor #3": "member-003"}
+          and (repo / "members/member-003/updates/README.md").is_file())
+    write(config, before + "members: [张三, 张三]\n\n" + after)
+    duplicate = run_py("init_repo.py", "--repo", repo, "--json")
+    check("重名且无法区分时拒绝分配", duplicate.returncode == 2 and "同名成员" in duplicate.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -1725,6 +1760,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="tp-selftest-") as tmp:
         test_f2_state_key(tmp)
         test_f1_direct_updates(tmp)
+        test_name_only_roster(tmp)
         test_s1_delete_rejected(tmp)
         test_s2_timeout(tmp)
         test_s3_profile_render(tmp)

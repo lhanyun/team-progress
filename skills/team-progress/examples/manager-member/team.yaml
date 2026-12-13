@@ -8,12 +8,8 @@ team:
 members:
   - member_id: carol
     name: 陈晓
-    git_identities: [carol@example.com]
-    accounts: [carol-gh]
   - member_id: dave
     name: 赵远
-    git_identities: [dave@example.com]
-    accounts: [dave-gh]
 
 info_dimensions:
   - {key: duty, label: 职责, required: true}

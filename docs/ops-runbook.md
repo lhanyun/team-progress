@@ -55,7 +55,7 @@
 | AC | 工单验收 | 关键断言 |
 |---|---|---|
 | AC-1 安装与幂等初始化 | 1 | 前置检查逐项输出（写探测 GAP 可被暴露）；目录/数据/任务重跑零重复（init.md 幂等断言）；任务状态与宿主列表一致；未启用分支保护 → preflight WARN；成员提交审计从 Git 读取 |
-| AC-2 双示例与目标关联 | 2 | 两套示例同一实现；不同 G ID；本人直接提交校验通过、替他人或冒名提交被拒（理由码 + 退出码）；`done` 收尾引用通过、`closed` 拒绝 `goal_closed`；路径断言按期起始日口径 |
+| AC-2 双示例与目标关联 | 2 | 两套示例同一实现；不同 G ID；有名册的成员目录通过，越界路径或目录与文件头不一致时被拒（理由码 + 退出码）；`done` 收尾引用通过、`closed` 拒绝 `goal_closed`；路径断言按期起始日口径 |
 | AC-3 会议全链路与三类失败 | 3 | 归档按记录 ID 去重零新增；`_state.json` 的 `last_sync`/`window` 与去重计数可观察；行动项确认入账（匹配键沿用 A-NNN）并进周报；`pending_minutes` 主断言（retry 字段）；权限不足 `permission_error`；Git 读取失败保留最近成功周报（哈希不变）+ `last_error` |
 | AC-4 其他 Agent 移植 | 4 | 任意可读写远端 → preflight（含 `data.branch`）→ init 幂等 → 提交 → render_weekly 跑通；默认分支复用（master 仓不产生平行 main）；调度适配结果如实记录（porting-guide.md §步骤） |
 | AC-5 一键安装 | 1（11-29 增补） | 干净工作区执行安装 Shell → 自检通过、`.team-progress-install` 记录 SHA == 送验 head SHA；重复执行不重复安装；技能列表出现 `team-progress` 且 Agent 读取 SKILL.md 进入 init 流程 |
