@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Read a committed team-progress snapshot without contacting the remote."""
+"""Read the latest committed team-progress snapshot from the data repository."""
 
 import argparse
 import json
 import os
 import re
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from common import (
-    TeamProgressError, load_json, load_yaml_text, redact, run_git,
+    GitError, TeamProgressError, load_json, load_yaml_text, redact, run_git,
     validate_date, validate_member_id, validate_record_id, write_json_atomic,
 )
 
@@ -20,13 +22,8 @@ UPDATE = re.compile(rf"members/[a-z0-9][a-z0-9-]{{0,31}}/updates/({PERIOD})\.md"
 LEDGER = "actions/ledger.md"
 
 
-def snapshot(path):
-    if not path.is_dir():
-        return None
-    git_root = run_git(["rev-parse", "--show-toplevel"], cwd=path, check=False, timeout=5)
-    if git_root.returncode or Path(git_root.stdout.strip()).resolve() != path:
-        return None
-    revision = run_git(["rev-parse", "--verify", "HEAD"], cwd=path, check=False, timeout=5)
+def snapshot(path, ref="HEAD"):
+    revision = run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=path, check=False, timeout=5)
     if revision.returncode:
         return None
     commit = revision.stdout.strip()
@@ -37,10 +34,41 @@ def snapshot(path):
     return None
 
 
+def local_snapshot(path):
+    if not path.is_dir():
+        return None
+    git_root = run_git(["rev-parse", "--show-toplevel"], cwd=path, check=False, timeout=5)
+    if git_root.returncode or Path(git_root.stdout.strip()).resolve() != path:
+        return None
+    return snapshot(path)
+
+
+@contextmanager
+def refresh_snapshot(repo):
+    if run_git(["remote", "get-url", "origin"], cwd=repo, check=False, timeout=5).returncode:
+        raise TeamProgressError("数据仓没有 origin 远端。请配置远端，或明确使用 --local 查询本地版本。")
+
+    # Fetch the server's HEAD in one request. A per-query ref keeps concurrent
+    # queries and scheduled pulls from sharing FETCH_HEAD or moving a checkout.
+    ref = f"refs/team-progress/query/{uuid4().hex}"
+    try:
+        try:
+            run_git(["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                     "--refmap=", "origin", f"HEAD:{ref}"], cwd=repo, timeout=20)
+        except GitError as exc:
+            raise TeamProgressError(f"刷新数据仓失败。请检查网络或 Git 远端读取权限。{exc}") from exc
+        refreshed = snapshot(repo, ref)
+        if refreshed is None:
+            raise TeamProgressError("远端默认分支缺少 team.yaml 或 actions/ledger.md，请核对数据仓和初始化状态。")
+        yield refreshed
+    finally:
+        run_git(["update-ref", "-d", ref], cwd=repo, check=False, timeout=5)
+
+
 def locate(repo, binding):
     if repo is not None or binding.exists():
         value = repo if repo is not None else load_json(binding, None)
-        if isinstance(value, str) and value and (result := snapshot(Path(value).expanduser().resolve())):
+        if isinstance(value, str) and value and (result := local_snapshot(Path(value).expanduser().resolve())):
             return result
         raise TeamProgressError("已指定的数据仓无效。请提供正确的本地克隆路径，再运行 bind。")
 
@@ -50,7 +78,7 @@ def locate(repo, binding):
         result = snapshot(Path(git_root.stdout.strip()).resolve())
         if result:
             return result
-    result = snapshot((cwd / "team-progress-data").resolve())
+    result = local_snapshot((cwd / "team-progress-data").resolve())
     if result:
         return result
     raise TeamProgressError("没有找到已绑定的数据仓。请提供本地克隆路径，再运行 bind。")
@@ -106,6 +134,24 @@ def select_files(args, repo, commit, files):
     )
 
 
+def answer_data(args, repo, commit, files, source):
+    paths = select_files(args, repo, commit, files)
+    selected = paths[:8]
+    if args.mode == "recent" and LEDGER not in selected:
+        selected[-1] = LEDGER
+    documents = []
+    for path in selected:
+        raw = read_file(repo, commit, path)
+        limit = 2000 if args.mode == "recent" and UPDATE.fullmatch(path) else 8000
+        documents.append({"path": path, "text": redact(raw[:limit]), "truncated": len(raw) > limit})
+    return {
+        "source": source,
+        "commit": commit,
+        "documents": documents,
+        "omitted_files": len(paths) - len(selected),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bind", "recent", "weekly", "member", "actions", "meeting"))
@@ -113,6 +159,7 @@ def main():
     parser.add_argument("--period", help="更新期起始日 YYYY-MM-DD")
     parser.add_argument("--member", help="成员姓名或 ID")
     parser.add_argument("--record", help="会议记录 ID")
+    parser.add_argument("--local", action="store_true", help="明确只读本地 HEAD，跳过远端刷新")
     args = parser.parse_args()
     if args.mode == "bind" and not args.repo:
         parser.error("bind 需要 --repo")
@@ -135,20 +182,11 @@ def main():
             print(json.dumps({"repo": str(repo), "commit": commit}, ensure_ascii=False))
             return 0
 
-        paths = select_files(args, repo, commit, files)
-        selected = paths[:8]
-        if args.mode == "recent" and LEDGER not in selected:
-            selected[-1] = LEDGER
-        documents = []
-        for path in selected:
-            raw = read_file(repo, commit, path)
-            limit = 2000 if args.mode == "recent" and UPDATE.fullmatch(path) else 8000
-            documents.append({"path": path, "text": redact(raw[:limit]), "truncated": len(raw) > limit})
-        result = {
-            "commit": commit,
-            "documents": documents,
-            "omitted_files": len(paths) - len(selected),
-        }
+        if args.local:
+            result = answer_data(args, repo, commit, files, "local")
+        else:
+            with refresh_snapshot(repo) as (repo, commit, files):
+                result = answer_data(args, repo, commit, files, "remote")
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (OSError, ValueError, TeamProgressError) as exc:

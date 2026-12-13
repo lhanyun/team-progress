@@ -48,7 +48,7 @@ python3 scripts/create_data_repo.py --create --name team-progress-data --expect-
 6. **配置与初始化**：按上节完成 team.yaml 确认 → `init_repo.py` 只补缺失项（已有数据一律保留）。
 7. **首推（first_push.py）**：先探测后提交——空仓推**宿主通告分支**（不强制 main）并验证 symref；已有仓校验当前分支 = 默认分支后推送。
 8. **重跑验证**：再次 `init_repo.py` → 对账清单 `created=0`、已有数据全部 `kept`（幂等断言，见下节）；`render_weekly.py` 生成周报。
-9. **绑定日常问答**：首次提交后运行 `python3 <Skill 根目录>/scripts/query.py bind --repo '<本地克隆的绝对路径>'`，验证 `query.py recent` 能直接返回本地快照。已有团队只需执行绑定即可使用日常问答。
+9. **绑定日常问答**：首次推送后运行 `python3 <Skill 根目录>/scripts/query.py bind --repo '<本地克隆的绝对路径>'`，验证 `query.py recent` 能刷新 `origin` 的默认分支并返回对应提交。只有本地仓的测试可用 `query.py recent --local`。已有团队可直接绑定现有克隆。
 
 ## 前置校验
 

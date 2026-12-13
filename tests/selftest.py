@@ -985,6 +985,54 @@ def test_name_only_roster(tmp):
     check("重名且无法区分时拒绝分配", duplicate.returncode == 2 and "同名成员" in duplicate.stderr)
 
 
+def test_query_refresh(tmp):
+    remote = make_bare(tmp, "query-remote.git", "main")
+    seed = new_repo(tmp, "query-seed")
+    path = "weekly/2026-11-23.md"
+    write(seed / path, "old committed weekly\n")
+    commit_all(seed, "initial weekly")
+    git("remote", "add", "origin", str(remote), cwd=seed)
+    git("push", "origin", "main", cwd=seed)
+
+    clone = Path(tmp) / "query-clone"
+    git("clone", "-q", str(remote), str(clone))
+    local_sha = git("rev-parse", "HEAD", cwd=clone).stdout.strip()
+    write(clone / path, "uncommitted local edits\n")
+    fetch_head = clone / ".git" / "FETCH_HEAD"
+    write(fetch_head, "other prior fetch\n")
+
+    git("switch", "-c", "new-default", cwd=seed)
+    write(seed / path, "latest remote weekly\n")
+    commit_all(seed, "new weekly on default")
+    remote_sha = git("rev-parse", "HEAD", cwd=seed).stdout.strip()
+    git("push", "origin", "new-default", cwd=seed)
+    git("symbolic-ref", "HEAD", "refs/heads/new-default", cwd=remote)
+
+    def query(*args):
+        return run_py("query.py", "weekly", "--repo", clone, *args)
+
+    refreshed = query()
+    result = json.loads(refreshed.stdout) if refreshed.returncode == 0 else {}
+    check("问答刷新实际远端默认分支，即使本地 origin/HEAD 仍指向旧分支",
+          result.get("source") == "remote" and result.get("commit") == remote_sha
+          and result.get("documents", [{}])[0].get("text") == "latest remote weekly\n", refreshed.stderr)
+    check("刷新不改变本地 HEAD、未提交文件、FETCH_HEAD，且清理查询引用",
+          git("rev-parse", "HEAD", cwd=clone).stdout.strip() == local_sha
+          and (clone / path).read_text() == "uncommitted local edits\n"
+          and fetch_head.read_text() == "other prior fetch\n"
+          and not git("for-each-ref", "refs/team-progress/query/", cwd=clone).stdout.strip())
+
+    git("remote", "set-url", "origin", str(Path(tmp) / "missing-query-remote.git"), cwd=clone)
+    failed = query()
+    check("远端不可读时不输出旧快照", failed.returncode == 1 and not failed.stdout
+          and "刷新数据仓失败" in failed.stderr)
+    local = query("--local")
+    result = json.loads(local.stdout) if local.returncode == 0 else {}
+    check("显式离线仍可读取带来源的本地已提交快照",
+          result.get("source") == "local" and result.get("commit") == local_sha
+          and result.get("documents", [{}])[0].get("text") == "old committed weekly\n", local.stderr)
+
+
 # ---------------------------------------------------------------------------
 # S1：成员删除 updates 文件被拒绝
 # ---------------------------------------------------------------------------
@@ -1761,6 +1809,7 @@ def main():
         test_f2_state_key(tmp)
         test_f1_direct_updates(tmp)
         test_name_only_roster(tmp)
+        test_query_refresh(tmp)
         test_s1_delete_rejected(tmp)
         test_s2_timeout(tmp)
         test_s3_profile_render(tmp)
