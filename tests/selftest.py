@@ -1033,6 +1033,74 @@ def test_query_refresh(tmp):
           and result.get("documents", [{}])[0].get("text") == "old committed weekly\n", local.stderr)
 
 
+def test_scheduled_weekly_response(tmp):
+    remote = make_bare(tmp, "scheduled-remote.git", "main")
+    def config_for(period):
+        return TEAM_YAML_TWO_DIM.replace(
+            "    update: weekly", f"    update: weekly\n    weekly_report_period: {period}")
+    seed = new_repo(tmp, "scheduled-seed", team_yaml=config_for("current"))
+    git("remote", "add", "origin", str(remote), cwd=seed)
+    git("push", "origin", "main", cwd=seed)
+
+    clone = Path(tmp) / "scheduled-clone"
+    git("clone", "-q", str(remote), str(clone))
+    team = seed / "team.yaml"
+    write(team, config_for("previous"))
+    commit_all(seed, "schedule previous week")
+    wanted = "members/alice/updates/2026-11-23.md"
+    write(seed / wanted, update_file("alice", "2026-11-23", ["G-alice-01"]))
+    commit_all(seed, "finished weekly progress")
+    write(seed / "members/alice/updates/2026-11-30.md",
+          update_file("alice", "2026-11-30", ["G-alice-01"]))
+    commit_all(seed, "next-cycle progress")
+    invalid = "members/alice/updates/2026-11-29.md"
+    write(seed / invalid, update_file("alice", "2026-11-29", ["G-alice-01"]))
+    commit_all(seed, "invalid Sunday filename")
+    git("push", "origin", "main", cwd=seed)
+    content = git("rev-parse", "HEAD", cwd=seed).stdout.strip()
+
+    def run(*flags):
+        return run_py("render_weekly.py", "--repo", clone, "--scheduled",
+                      "--at", "2026-11-30", *flags)
+
+    p = run("--dry-run")
+    check("定时预演先拉取再读配置，返回上一周正文和 Git 来源",
+          p.returncode == 0 and "2026-11-23 ~ 2026-11-29" in p.stdout
+          and "finished weekly progress" in p.stdout and wanted in p.stdout
+          and content in p.stdout and "查看详情" in p.stdout
+          and git("rev-parse", "HEAD", cwd=clone).stdout.strip() == content
+          and not git("status", "--porcelain", cwd=clone).stdout.strip(), p.stderr)
+    check("只列所选周期提交，周日命名做诊断",
+          "next-cycle progress" not in p.stdout
+          and "WARN: period_mismatch" in p.stdout and invalid in p.stdout, p.stderr)
+
+    p = run()
+    check("定时周报直接响应，只写周期状态",
+          p.returncode == 0 and "组周报" in p.stdout
+          and git("status", "--porcelain", cwd=clone).stdout.strip() == "M weekly/_state.json"
+          and not list((clone / "weekly").glob("*.md")), p.stderr)
+    state_path = clone / "weekly/_state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))["periods"]["2026-11-23"]
+    check("周报状态保存响应类型和准确来源",
+          state["output"] == "response" and state["last_source_commit"] == content)
+    commit_all(clone, "save report state")
+    git("push", "origin", "main", cwd=clone)
+
+    reader = Path(tmp) / "scheduled-reader"
+    git("clone", "-q", str(remote), str(reader))
+    q = run_py("query.py", "weekly", "--repo", reader)
+    document = json.loads(q.stdout)["documents"][0] if q.returncode == 0 else {}
+    check("没有周报文件时，问答按成功状态还原同一份周报",
+          document.get("path") == "weekly/_state.json" and document.get("source_commit") == content
+          and document.get("text") == p.stdout and wanted in document.get("source_paths", []), q.stderr)
+
+    git("remote", "set-url", "origin", str(Path(tmp) / "missing-scheduled-remote.git"), cwd=clone)
+    before = state_path.read_bytes()
+    error = run()
+    check("定时周报读取远端失败时没有正文或状态写入",
+          error.returncode == 1 and not error.stdout and state_path.read_bytes() == before, error.stderr)
+
+
 # ---------------------------------------------------------------------------
 # S1：成员删除 updates 文件被拒绝
 # ---------------------------------------------------------------------------
@@ -1810,6 +1878,7 @@ def main():
         test_f1_direct_updates(tmp)
         test_name_only_roster(tmp)
         test_query_refresh(tmp)
+        test_scheduled_weekly_response(tmp)
         test_s1_delete_rejected(tmp)
         test_s2_timeout(tmp)
         test_s3_profile_render(tmp)

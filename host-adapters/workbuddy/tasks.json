@@ -13,7 +13,7 @@
         "type": "skill-flow",
         "skill": "team-progress",
         "flow": "meeting-sync",
-        "instruction": "从已安装的 team-progress 读取 references/meeting-sync.md 和 host-adapters/workbuddy/mcp.md。按实际环境验证读取通道和会议配置，优先按 meeting_number 精确匹配，留空时使用 selector。未就绪只报告诊断。就绪后按同步水位发现增量、以 record_file_id 去重，读取并过滤纪要后归档到 meetings/。行动项经负责人确认后才写 actions/ledger.md。"
+        "instruction": "按已安装的 references/meeting-sync.md 和 host-adapters/workbuddy/mcp.md 执行。定位数据仓后先同步远端默认分支，成功后再读取 team.yaml、同步水位及现有归档。验证会议读取通道，优先按 meeting_number 精确匹配，留空时使用 selector；未就绪只报告原因。按水位查找增量，以 record_file_id 去重，过滤后归档到 meetings/。行动项经负责人确认并重新同步数据仓后才写 actions/ledger.md。"
       }
     },
     {
@@ -28,7 +28,7 @@
         "type": "skill-flow",
         "skill": "team-progress",
         "flow": "weekly-report",
-        "instruction": "按 references/weekly-report.md 取回数据仓远端默认分支（pull --rebase）。默认运行 render_weekly.py --repo <本地数据仓> --previous-period 生成上一完整周期；team.cadence.weekly_report_period 为 current 时改为生成当期。按周期基线检查 Git 增量并基于固定快照生成报告，提交推送只写 weekly/；读失败时保留最近成功报告并记录 last_error。"
+        "instruction": "用已安装的 scripts/render_weekly.py --repo <本地数据仓> --scheduled 执行。本命令先拉取实际远端默认分支，然后读取配置和状态并汇总。成功时直接把命令输出的周报正文、周期及 Git 源文件路径作为任务响应，不生成 Markdown 文件或操作过程小结；仅提交和推送 weekly/_state.json，沿用共享推送协议。失败时直接回报简短原因，不根据过期数据生成报告。手动验证可加 --dry-run，仍同步数据但不写周报状态。"
       }
     }
   ]

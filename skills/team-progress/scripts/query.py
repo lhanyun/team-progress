@@ -11,9 +11,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from common import (
-    GitError, TeamProgressError, load_json, load_yaml_text, redact, run_git,
+    GitError, TeamProgressError, WEEKLY_STATE, load_json, load_yaml_text, parse_team_config, redact, run_git,
     validate_date, validate_member_id, validate_record_id, write_json_atomic,
 )
+from render_weekly import render_snapshot, with_source_files
 
 
 PERIOD = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
@@ -135,15 +136,34 @@ def select_files(args, repo, commit, files):
 
 
 def answer_data(args, repo, commit, files, source):
-    paths = select_files(args, repo, commit, files)
+    response_runs = {}
+    if args.mode in ("recent", "weekly") and WEEKLY_STATE in files:
+        state = json.loads(read_file(repo, commit, WEEKLY_STATE))
+        response_runs = {
+            f"weekly/{period}.md": entry for period, entry in (state.get("periods") or {}).items()
+            if isinstance(entry, dict) and entry.get("output") == "response"
+            and entry.get("last_success") and entry.get("last_source_commit")
+        }
+    paths = select_files(args, repo, commit, files | response_runs.keys())
     selected = paths[:8]
     if args.mode == "recent" and LEDGER not in selected:
         selected[-1] = LEDGER
     documents = []
     for path in selected:
-        raw = read_file(repo, commit, path)
+        if path in response_runs:
+            entry = response_runs[path]
+            period = validate_date(WEEKLY.fullmatch(path)[1])
+            source_commit = entry["last_source_commit"]
+            config = parse_team_config(read_file(repo, source_commit, "team.yaml"))
+            report, source_paths = render_snapshot(repo, config, period, source_commit, entry.get("baseline_commit"))
+            raw = with_source_files(report, source_paths)
+            document = {"path": WEEKLY_STATE, "period": period.isoformat(),
+                        "source_commit": source_commit, "source_paths": source_paths}
+        else:
+            raw = read_file(repo, commit, path)
+            document = {"path": path}
         limit = 2000 if args.mode == "recent" and UPDATE.fullmatch(path) else 8000
-        documents.append({"path": path, "text": redact(raw[:limit]), "truncated": len(raw) > limit})
+        documents.append({**document, "text": redact(raw[:limit]), "truncated": len(raw) > limit})
     return {
         "source": source,
         "commit": commit,

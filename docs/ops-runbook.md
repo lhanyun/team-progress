@@ -24,7 +24,7 @@
 
 1. **权限不足（MCP / Git）**：`_state.json` 对应记录/周期 `status=permission_error`、`reason_redacted`（脱敏）。恢复：在宿主凭证配置补权限 → 重跑对应流程；重试计数与状态随重试更新。
 2. **纪要未生成**：`status=pending_minutes`，下轮自动重查（`retry_count` 递增可观察）。无需人工干预。
-3. **Git 读取失败（周报）**：`weekly/_state.json` 该周期 `last_error` 非空；`weekly/<当期>.md` 保持最近成功版本（哈希不变）。恢复：修复网络/凭证后重跑。
+3. **Git 读取失败（周报）**：定时模式停止并报告错误，保留上一轮成功状态。修复网络或凭证后重跑。
 
 推送失败（无人值守）：按 data-conventions.md §推送协议 有界重试 ≤3（指数退避），仍失败保留本地提交与诊断状态，等下次运行续做。
 

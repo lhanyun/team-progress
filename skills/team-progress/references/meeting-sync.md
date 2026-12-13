@@ -2,7 +2,7 @@
 
 定时任务（默认 `0 9 * * *`，团队时区）或手动触发。由宿主按本流程执行，状态写 `meetings/_state.json`。
 
-先识别宿主并选择会议读取通道。WorkBuddy 按 [宿主会议适配](../host-adapters/workbuddy/mcp.md) 探测原生腾讯会议连接器及 `tmeet`。选择 stdio MCP 时，所有代理调用经 `scripts/mcp_call.py`，由该脚本处理脱敏。
+定位数据仓后，先按[数据仓推送协议](data-conventions.md#推送协议组会同步与组周报共用)同步远端默认分支，再读 `team.yaml`、`meetings/_state.json` 和已有归档，避免旧选择器或旧水位造成误读、重复归档。同步失败则报告并停止。随后识别宿主并选择会议读取通道。WorkBuddy 按 [宿主会议适配](../host-adapters/workbuddy/mcp.md) 探测原生腾讯会议连接器及 `tmeet`。选择 stdio MCP 时，所有代理调用经 `scripts/mcp_call.py`，由该脚本处理脱敏。
 
 调度注册和会议读取分别确认。会议号或选择器未配置、仍是占位、所选通道未就绪时，本轮只报告原因，不推进水位、不写归档、不申请新权限。
 
@@ -51,7 +51,7 @@
 
 ## 5. 行动项确认入账（负责人）
 
-对 `meetings/<记录ID>.md` 的行动项草稿确认负责人、期限、状态：
+负责人的确认指令到达后，先同步远端默认分支，再从最新 `meetings/<记录ID>.md` 和 `actions/ledger.md` 核对草稿和已有记录。确认负责人、期限、状态：
 
 - **匹配键 = 来源会议记录ID + 会议内事项序号**。台账已有该键 → 沿用原 `A-NNN` 更新；不存在 → 分配新 `A-NNN`。
 - 写入 `actions/ledger.md`（确认流程只拥有 `actions/` 写权），原事项沿用稳定 ID。

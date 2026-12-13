@@ -9,14 +9,14 @@
   - 按周期保存基线（M1）：weekly/_state.json 的 periods[<期起始日>].baseline_commit；
     同周期重跑复用该周期 baseline_commit，不取上一轮 source_commit；
     新周期 baseline_commit = 上一周期的 last_source_commit；首次为仓库起点。
-  - 报告文件不含易变字段（生成时间只存 _state.json），因此同周期、无新内容提交
-    重跑时 weekly/<期>.md 字节一致（AC 证据：cmp / SHA-256）。
+  - 定时模式先同步 Git，再把周报写到响应；仅保存 weekly/_state.json。
+  - 同周期与内容版本下，报告正文一致。
   - 读取失败：保留最近成功报告不动，错误写入 _state.json 的 last_error（N2）。
   - 按 Git 增量定位变更的成员进度文件，并检查路径和删除操作。
 
 用法：
   render_weekly.py --repo <path> [--at YYYY-MM-DD] [--period YYYY-MM-DD]
-                   [--previous-period] [--source-ref HEAD] [--dry-run] [--json]
+                   [--previous-period] [--scheduled | --source-ref HEAD] [--dry-run] [--json]
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from common import (  # noqa: E402
     TeamProgressError,
     is_content_path,
     parse_team_config,
+    parse_symref_head,
     next_period_start,
     parse_goals_text,
     parse_ledger_text,
@@ -48,7 +49,7 @@ from common import (  # noqa: E402
     safe_path,
 )
 from mcp_call import register_secrets  # noqa: E402
-from check_update import changed_files, update_path_allowed  # noqa: E402
+from check_update import UPDATE_PATH_RE, changed_files, update_path_allowed  # noqa: E402
 
 
 def latest_content_commit(repo: Path, ref: str):
@@ -65,31 +66,50 @@ def file_at(repo: Path, ref: str, path: str):
     return proc.stdout
 
 
-def member_commits(repo: Path, config, baseline: str, source_commit: str):
+def member_commits(repo: Path, config, period: date, baseline: str, source_commit: str):
     """以变更的 updates 路径归属提交，且略过 README 和其它脚手架。"""
     revision_range = f"{baseline}..{source_commit}" if baseline else source_commit
     candidates = run_git(["log", "--no-merges", "--format=%H%x00%s", revision_range,
                           "--", "members/"], cwd=repo).stdout.splitlines()
     names = {member.member_id: member.name for member in config.members}
     commits, warnings = [], []
-    flagged = 0
+    checked = flagged = 0
     for candidate in candidates:
         sha, subject = candidate.split("\x00", 1)
         changes = changed_files(repo, None, sha)
-        updates = []
+        members = set()
+        period_warnings = []
+        has_relevant_change = False
         for status, path in changes:
             parts = path.split("/")
-            if len(parts) >= 4 and parts[0] == "members" and parts[2] == "updates" and parts[3:] != ["README.md"]:
-                updates.append((status, path, parts[1]))
-        if not updates:
+            if len(parts) < 4 or parts[0] != "members" or parts[2] != "updates" or parts[3:] == ["README.md"]:
+                continue
+            match = UPDATE_PATH_RE.fullmatch(path)
+            if match is None:
+                has_relevant_change = True
+                continue
+            try:
+                update_date = date.fromisoformat(match["date"])
+            except ValueError:
+                update_date = None
+            if update_date is None or update_date != period_start_for(update_date, config.cadence):
+                has_relevant_change = True
+                period_warnings.append("- WARN: period_mismatch · %s · %s" % (sha[:10], path))
+            elif update_date == period:
+                has_relevant_change = True
+                members.add(parts[1])
+        if not has_relevant_change:
             continue
-        labels = {names.get(member_id) or member_id for _, _, member_id in updates}
-        commits.append({"sha": sha, "member_label": "、".join(sorted(labels)), "subject": subject})
+        checked += 1
+        if members:
+            labels = {names.get(member_id) or member_id for member_id in members}
+            commits.append({"sha": sha, "member_label": "、".join(sorted(labels)), "subject": subject})
         invalid_paths = [path for status, path in changes if not update_path_allowed(config, path, status)]
-        if invalid_paths:
+        if invalid_paths or period_warnings:
             flagged += 1
+            warnings.extend(period_warnings)
             warnings.extend("- WARN: path_forbidden · %s · %s" % (sha[:10], path) for path in invalid_paths)
-    return commits, ["- 成员进度提交审计: %d 项，%d 项需复核" % (len(commits), flagged), *warnings]
+    return commits, ["- 成员进度提交审计: %d 项，%d 项需复核" % (checked, flagged), *warnings]
 
 
 def render_report(config, period: date, c_t, baseline, updates, ledger, commits, audit_lines, unscheduled_count):
@@ -202,16 +222,99 @@ def render_report(config, period: date, c_t, baseline, updates, ledger, commits,
     return "\n".join(lines).rstrip() + "\n"
 
 
+def sync_scheduled_repo(repo):
+    """Update a clean default-branch checkout before reading report inputs."""
+    status = run_git(["status", "--porcelain"], cwd=repo, timeout=5)
+    if status.stdout:
+        raise TeamProgressError("定时周报的工作区有未提交修改，请先处理。")
+    advertised = run_git(["ls-remote", "--symref", "origin", "HEAD"], cwd=repo, timeout=20)
+    branch, sha = parse_symref_head(advertised.stdout)
+    if not branch or not sha:
+        raise TeamProgressError("无法确认数据仓远端默认分支。")
+    current = run_git(["symbolic-ref", "--quiet", "HEAD"], cwd=repo, check=False, timeout=5)
+    if current.stdout.strip() != f"refs/heads/{branch}":
+        raise TeamProgressError(f"定时周报需在数据仓默认分支 {branch} 的工作区运行。")
+    tracking = f"refs/remotes/origin/{branch}"
+    run_git(["fetch", "--no-tags", "--no-recurse-submodules", "origin",
+             f"+refs/heads/{branch}:{tracking}"], cwd=repo, timeout=20)
+    revision = run_git(["rev-parse", "--verify", f"{tracking}^{{commit}}"], cwd=repo, timeout=5).stdout.strip()
+    head = run_git(["rev-parse", "--verify", "HEAD"], cwd=repo, timeout=5).stdout.strip()
+    if run_git(["merge-base", "--is-ancestor", head, revision], cwd=repo, check=False, timeout=5).returncode:
+        raise TeamProgressError("定时周报的分支包含未推送提交或已分叉，请先同步。")
+    if head != revision:
+        run_git(["merge", "--ff-only", revision], cwd=repo, timeout=15)
+    return revision
+
+
+def render_snapshot(repo, config, period, c_t, baseline):
+    """Render from one pinned content snapshot, including paths for the response."""
+    period_key = period.isoformat()
+    sources = ["team.yaml"]
+    updates = {}
+    blockers = []
+    for member in config.members:
+        goals_path = safe_path("members", member.member_id, "goals.md")
+        goals_text = file_at(repo, c_t, goals_path)
+        if goals_text is not None:
+            sources.append(goals_path)
+        goals = parse_goals_text(goals_text or "")
+        update_path = safe_path("members", member.member_id, "updates", period_key + ".md")
+        update_text = file_at(repo, c_t, update_path)
+        per_goal = {}
+        if update_text is not None:
+            sources.append(update_path)
+        if update_text:
+            parsed = parse_update_text(update_text)
+            for goal_id in parsed["goals"]:
+                per_goal.setdefault(goal_id, {"进展": [], "产出": [], "阻塞": []})
+            for section in ("进展", "产出", "阻塞"):
+                for line in parsed["sections"].get(section, []):
+                    if section == "阻塞":
+                        blockers.append("[%s] %s" % (member.member_id, line))
+                    for goal_id in parsed["goals"]:
+                        per_goal[goal_id][section].append(line)
+        updates[member.member_id] = {"goals": goals, "per_goal": per_goal, "submitted": bool(update_text)}
+    updates["__blockers__"] = blockers
+
+    ledger_text = file_at(repo, c_t, "actions/ledger.md")
+    if ledger_text is not None:
+        sources.append("actions/ledger.md")
+    ledger = parse_ledger_text(ledger_text or "")
+
+    # Git 变更来自区间，进度正文始终来自已固定的本期文件。
+    commits, audit_lines = member_commits(repo, config, period, baseline, c_t)
+
+    unscheduled = sum(1 for item in ledger if not item["due"] and item["status"] not in ("done", "cancelled"))
+
+    report = render_report(config, period, c_t, baseline, updates, ledger, commits, audit_lines, unscheduled)
+    return report, sources
+
+
+def with_source_files(report, paths):
+    files = "\n".join("- `%s`" % path for path in paths)
+    return report + "\n## 查看详情\n\n在上方源提交中查看这些 Git 文件：\n\n" + files + "\n"
+
+
+def print_scheduled_report(args, report, period, commit, sha):
+    if args.json:
+        print(json.dumps({"period": period, "source_commit": commit, "sha256": sha,
+                          "text": report, "dry_run": args.dry_run}, ensure_ascii=False))
+    else:
+        print(report, end="")
+
+
 def main():
     parser = argparse.ArgumentParser(description="team-progress 组周报渲染")
-    parser.add_argument("--repo", required=True, help="数据仓库本地工作区路径（运行前先按推送协议取回 origin/<默认分支>）")
+    parser.add_argument("--repo", required=True, help="数据仓库本地工作区路径")
     parser.add_argument("--at", help="时点日期 YYYY-MM-DD（默认：团队时区当日；用于确定当前周期）")
     period_group = parser.add_mutually_exclusive_group()
     period_group.add_argument("--period", help="直接指定期起始日 YYYY-MM-DD（须为真实周期起点，如周一）")
     period_group.add_argument("--previous-period", action="store_true", help="生成上一完整周期的周报")
-    parser.add_argument("--source-ref", default="HEAD", help="版本基线引用（默认 HEAD；宿主先取回 origin/<默认分支>）")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--source-ref", help="手动导出读取的版本引用，默认 HEAD")
+    source.add_argument("--scheduled", action="store_true", help="先拉取远端默认分支，直接输出周报正文")
     parser.add_argument("--audit", help=argparse.SUPPRESS)  # 旧调度参数兼容，审计直接读取 Git
-    parser.add_argument("--dry-run", action="store_true", help="只渲染不写文件")
+    parser.add_argument("--dry-run", action="store_true", help="渲染后不落盘周报或周期状态")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出摘要")
     args = parser.parse_args()
 
@@ -222,7 +325,11 @@ def main():
     repo = Path(args.repo).resolve()
     period_key = None
     try:
-        revision = run_git(["rev-parse", "--verify", f"{args.source_ref}^{{commit}}"], cwd=repo).stdout.strip()
+        if args.scheduled:
+            revision = sync_scheduled_repo(repo)
+        else:
+            ref = args.source_ref or "HEAD"
+            revision = run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=repo).stdout.strip()
         c_t = latest_content_commit(repo, revision)
         config_text = file_at(repo, c_t, "team.yaml") if c_t else None
         if config_text is None:
@@ -235,7 +342,9 @@ def main():
         else:
             at = date.fromisoformat(args.at) if args.at else today_in_zone(config.timezone)
             period = period_start_for(at, config.cadence)
-            if args.previous_period:
+            cadence = (config.raw.get("team") or {}).get("cadence")
+            scheduled_period = cadence.get("weekly_report_period", "previous") if isinstance(cadence, dict) else "previous"
+            if args.previous_period or (args.scheduled and scheduled_period != "current"):
                 period = period_start_for(period - timedelta(days=1), config.cadence)
         if period != period_start_for(period, config.cadence):
             raise TeamProgressError("%s 不是 %s 节奏下的期起始日（周一）" % (period.isoformat(), config.cadence))
@@ -260,43 +369,17 @@ def main():
             if changed and is_content_path(changed):
                 raise TeamProgressError("工作区内容路径不干净: %s（先提交或暂存）" % changed)
 
-        # 读取 @ C_t：目标、更新、台账
-        updates = {}
-        blockers = []
-        for member in config.members:
-            goals_text = file_at(repo, c_t, "members/%s/goals.md" % member.member_id)
-            goals = parse_goals_text(goals_text or "")
-            update_path = safe_path("members", member.member_id, "updates", period_key + ".md")
-            update_text = file_at(repo, c_t, update_path)
-            per_goal = {}
-            if update_text:
-                parsed = parse_update_text(update_text)
-                for goal_id in parsed["goals"]:
-                    per_goal.setdefault(goal_id, {"进展": [], "产出": [], "阻塞": []})
-                for section in ("进展", "产出", "阻塞"):
-                    for line in parsed["sections"].get(section, []):
-                        if section == "阻塞":
-                            blockers.append("[%s] %s" % (member.member_id, line))
-                        for goal_id in parsed["goals"]:
-                            per_goal[goal_id][section].append(line)
-            updates[member.member_id] = {"goals": goals, "per_goal": per_goal, "submitted": bool(update_text)}
-        updates["__blockers__"] = blockers
-
-        ledger_text = file_at(repo, c_t, "actions/ledger.md")
-        ledger = parse_ledger_text(ledger_text or "")
-
-        # Git 变更来自区间，进度正文始终来自已固定的本期文件。
-        commits, audit_lines = member_commits(repo, config, baseline, c_t)
-
-        unscheduled = sum(1 for item in ledger if not item["due"] and item["status"] not in ("done", "cancelled"))
-
-        report = render_report(config, period, c_t, baseline, updates, ledger, commits, audit_lines, unscheduled)
+        report, sources = render_snapshot(repo, config, period, c_t, baseline)
+        if args.scheduled:
+            report = redact(with_source_files(report, sources))
         report_sha = hashlib.sha256(report.encode("utf-8")).hexdigest()
         report_rel = safe_path("weekly", period_key + ".md")
         report_path = repo / report_rel
 
         if args.dry_run:
-            if args.json:
+            if args.scheduled:
+                print_scheduled_report(args, report, period_key, c_t, report_sha)
+            elif args.json:
                 print(json.dumps({
                     "period": period_key, "source_commit": c_t, "baseline_commit": baseline or None,
                     "report": report_rel, "sha256": report_sha, "dry_run": True,
@@ -306,8 +389,9 @@ def main():
                 print("（dry-run）%s sha256=%s 源commit=%s 基线=%s" % (report_rel, report_sha[:16], c_t, baseline or "仓库起点"))
             return 0
 
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(report, encoding="utf-8")
+        if not args.scheduled:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(report, encoding="utf-8")
 
         now = utc_now_iso()
         new_entry = {
@@ -317,12 +401,15 @@ def main():
             "last_attempt": now,
             "last_error": None,
             "last_success": {"generated_at": now},
+            "output": "response" if args.scheduled else "file",
         }
         periods[period_key] = new_entry
         state["periods"] = dict(sorted(periods.items()))
         write_json_atomic(state_path, state)
 
-        if args.json:
+        if args.scheduled:
+            print_scheduled_report(args, report, period_key, c_t, report_sha)
+        elif args.json:
             print(json.dumps({
                 "period": period_key, "source_commit": c_t, "baseline_commit": baseline or None,
                 "report": report_rel, "sha256": report_sha, "last_attempt": now,
@@ -331,7 +418,7 @@ def main():
             print("已生成 %s（源 commit %s，基线 %s，sha256 %s）"
                   % (report_rel, c_t, baseline or "仓库起点", report_sha[:16]))
         return 0
-    except (TeamProgressError, ValueError) as exc:
+    except (TeamProgressError, OSError, ValueError) as exc:
         message = redact(str(exc))
         if not args.dry_run and period_key is not None:
             # 失败恢复（N2）：保留最近成功周报，只把错误写入状态文件

@@ -30,7 +30,7 @@ description: 团队目标与进展跟进。用于快速查询近期进展、成�
 | 用户想查 | 参数 |
 |---|---|
 | 最近有什么进展、有什么新变化 | `recent`，读取最近一期周报、最新一期成员更新及已确认行动项台账 |
-| 最新周报、指定期周报 | `weekly`，指定期时加 `--period YYYY-MM-DD`（期起始日） |
+| 最新周报、指定期周报 | `weekly`，指定期时加 `--period YYYY-MM-DD`（期起始日）。按成功状态还原定时周报，兼容已有周报文件 |
 | 某个成员的进展或阻塞 | `member --member '<姓名或 member_id>'`，指定期时加 `--period YYYY-MM-DD` |
 | 待办、逾期、行动项状态 | `actions`，按问题筛台账。未完成状态为 `open`、`in_progress`、`blocked` |
 | 指定记录的已归档纪要 | `meeting --record <会议记录ID>`；只有会议主题或会议号时，先请用户提供归档记录 ID |

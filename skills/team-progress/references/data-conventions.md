@@ -33,7 +33,8 @@
 | `members/<id>/updates/<期起始日>.md` | 成员本人按期填写，校验本地提交后直接推送 |
 | `meetings/<记录ID>.md`、`meetings/_state.json` | 组会同步任务 |
 | `actions/ledger.md` | 负责人（行动项确认流程） |
-| `weekly/<期>.md`、`weekly/_state.json` | 组周报任务 |
+| `weekly/_state.json` | 组周报任务，记录成功响应的源提交和基线 |
+| `weekly/<期>.md` | 手动导出周报时生成 |
 | `team.yaml` | 负责人（state 段由 scripts/init_repo.py 维护） |
 
 ## 稳定 ID 与去重键
@@ -110,6 +111,7 @@ goals:
       "last_source_commit": "<sha 或 null>",
       "last_attempt": "RFC3339",
       "last_error": null,
+      "output": "response",
       "last_success": {"generated_at": "RFC3339"}
     }
   }
@@ -132,7 +134,7 @@ goals:
 - **运行期读值优先级**（不得静默回退到本地当前分支）：`git remote set-head origin -a` 成功 → `git symbolic-ref --short refs/remotes/origin/HEAD`；失败 → 用 `ls-remote --symref` 已验证的分支名；再无 → 显式指定（`preflight.py --default-branch` / `init_repo.py --default-branch` / `first_push.py --default-branch`，用于不通告 symref 的托管方，由负责人确认）。
 - 示例：成员推送前校验 `--base origin/<默认分支>`；周报运行前取回 `origin/<默认分支>`（`git pull --rebase`）。
 
-1. 写前 `git pull --rebase` → 提交 → `git push`。
+1. **先同步再读业务输入**。成员编辑进度前，负责人改名册、目标或确认行动项前，组会读取选择器、水位和归档前，周报确定周期及基线前，都先取回远端默认分支。组周报的 `--scheduled` 自动取回并快进；其余写入流程由宿主准备好默认分支并执行 `git pull --rebase`。成功后读取、写入、提交并推送。日常问答只做远端快照读取。
 2. push 被拒 → 重新 `git pull --rebase`，有界重试 ≤ 3 次（指数退避）；仍失败则保留本地提交并写诊断状态，等待下次运行。
-3. 冲突按文件所有权处置：组会同步只写 `meetings/`，周报只写 `weekly/`，确认流程只写 `actions/`；`_state.json` 冲突做键级合并（上节）；其余目录冲突（不应发生）→ 中止并写诊断状态。
+3. 冲突按文件所有权处置：组会同步只写 `meetings/`，定时周报只写 `weekly/_state.json`，确认流程只写 `actions/`；`_state.json` 冲突做键级合并（上节）；其余目录冲突（不应发生）→ 中止并写诊断状态。
 4. **禁止 force push。**
