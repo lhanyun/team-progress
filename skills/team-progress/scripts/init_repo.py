@@ -394,7 +394,6 @@ def main():
     cadence = team_section.get("cadence")
     cadence = cadence if isinstance(cadence, dict) else {}
     dimensions = [d for d in (raw.get("info_dimensions") or []) if isinstance(d, dict)]
-    update_guide = (TEMPLATES / "updates-readme.md").read_text(encoding="utf-8")
 
     for member in members:
         mid = member["member_id"]
@@ -404,8 +403,8 @@ def main():
                            render_profile(member, roles, dimensions), plan)
         ensure_member_file(repo, "%s/%s/goals.md" % (MEMBERS_DIR, mid),
                            render_goals(mid), plan)
-        ensure_member_file(repo, "%s/%s/updates/README.md" % (MEMBERS_DIR, mid),
-                           update_guide.replace("{member_id}", mid), plan)
+        ensure_file_from_template(repo, "%s/%s/updates/README.md" % (MEMBERS_DIR, mid),
+                                  TEMPLATES / "updates-readme.md", plan)
 
     ensure_file_from_template(repo, ACTIONS_DIR + "/ledger.md", TEMPLATES / "ledger.md", plan)
 

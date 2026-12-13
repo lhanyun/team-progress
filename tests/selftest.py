@@ -612,8 +612,8 @@ def test_b5_empty_repo_first_push(tmp):
     git("clone", "-q", str(bare), str(fresh))
     updates_dir = fresh / "members/alice/updates"
     guide = updates_dir / "README.md"
-    check("B5-e 无实际进度时重新克隆仍能取得 updates 目录及本人填写示例",
-          guide.is_file() and "G-alice-01" in guide.read_text(encoding="utf-8")
+    check("B5-e 无实际进度时重新克隆仍能取得 updates 目录及简短说明",
+          guide.is_file() and guide.read_bytes() == (TEMPLATES / "updates-readme.md").read_bytes()
           and sorted(path.name for path in updates_dir.iterdir()) == ["README.md"])
     custom_guide = "团队自定义填写说明\n"
     update = updates_dir / "2026-11-23.md"
