@@ -1711,7 +1711,7 @@ INSTALL_MD = ROOT / "host-adapters" / "workbuddy" / "install.md"
 EQ_CMD_MARKER = "# team-progress 等价 Shell 命令（与 README.md / llms.txt 同步修改）"
 PUBLIC_SOURCE = "https://github.com/lhanyun/team-progress.git"
 RAW_BASE = "https://raw.githubusercontent.com/lhanyun/team-progress"
-PROMPT_HEAD = f"帮我安装 team-progress：读取 {RAW_BASE}/release/llms.txt 并按它完成安装。"
+PROMPT_HEAD = f"帮我安装 team-progress：读取 {RAW_BASE}/main/llms.txt 并按它完成安装。"
 
 
 def extract_eq_cmd(path):
@@ -1735,8 +1735,8 @@ def test_ai14_contract():
           bool(command) and command == extract_eq_cmd(LLMS_TXT))
     check("README 和 WorkBuddy 使用同一 GitHub 安装提示",
           PROMPT_HEAD in readme and PROMPT_HEAD in workbuddy)
-    check("安装命令只解析 release 并使用完整提交下载",
-          "refs/heads/release" in command and "$RAW/$SHA/$INSTALLER" in command
+    check("安装命令只解析稳定标签并使用完整提交下载",
+          "ls-remote --tags" in command and "refs/tags/v*" in command and "$RAW/$SHA/$INSTALLER" in command
           and '${#SHA}' in command and '--ref "$SHA"' in command)
     check("公开入口不会调用凭证助手或携带 Gitee Token",
           "-c credential.helper=" in command and "GIT_TERMINAL_PROMPT=0" in command
@@ -1749,11 +1749,14 @@ def test_ai14_eq_cmd_e2e(tmp):
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     work = Path(tmp) / "eq-work"
-    git("clone", "-q", str(ROOT), str(work))
+    git("clone", "-q", "--no-tags", str(ROOT), str(work))
     release_sha = git("rev-parse", "HEAD", cwd=work).stdout.strip()
-    git("branch", "release", release_sha, cwd=work)
+    git("-c", "user.name=Tester", "-c", "user.email=test@example.com",
+        "tag", "-a", "v1.10.0", "-m", "stable", release_sha, cwd=work)
     write(work / "UNPUBLISHED-MAIN-TIP.txt", "unpublished main tip\n")
     commit_all(work, "unpublished main tip")
+    for tag in ("v1.9.0", "v2.0.0-rc.1", "v03.0.0", "v4"):
+        git("tag", tag, cwd=work)
     mirror = Path(tmp) / "eq-mirror.git"
     git("clone", "-q", "--bare", str(work), str(mirror))
     installer = subprocess.check_output(
@@ -1805,7 +1808,7 @@ def test_ai14_eq_cmd_e2e(tmp):
 
             proc, skills = install_to("eq-home")
             marker = skills / "team-progress" / ".team-progress-install"
-            check("公开命令使用 release SHA，跟随 raw 跳转，安装包有成员说明模板",
+            check("公开命令按数字选最新稳定标签并解析注解标签的提交，跟随 raw 跳转，安装包有成员说明模板",
                   proc.returncode == 0 and marker.is_file()
                   and json.loads(marker.read_text(encoding="utf-8"))["commit"] == release_sha
                   and (marker.parent / "templates/updates-readme.md").is_file()
@@ -1820,11 +1823,22 @@ def test_ai14_eq_cmd_e2e(tmp):
             proc, skills = install_to("eq-raw-404")
             check("raw 下载失败时安静停止，无半安装",
                   proc.returncode != 0 and "无法下载发布提交" in proc.stderr and not skills.exists())
-            git("branch", "-D", "release", cwd=mirror)
+            direct = ["bash", str(INSTALL_SH), "--src", str(mirror), "--skills-dir", str(skills)]
+            proc = subprocess.run(direct, capture_output=True, text=True)
+            check("直接运行安装器默认选择最新稳定标签", proc.returncode == 0 and "v1.10.0" in proc.stdout,
+                  proc.stderr)
+            proc = subprocess.run(direct + ["--ref", "v1.9.0", "--force"], capture_output=True, text=True)
+            installed = skills / "team-progress" / ".team-progress-install"
+            check("显式指定轻量标签安装历史版本", proc.returncode == 0
+                  and json.loads(installed.read_text())["commit"] == git("rev-parse", "HEAD", cwd=work).stdout.strip(),
+                  proc.stderr)
+            proc = subprocess.run(direct + ["--ref", "v9.9.9"], capture_output=True, text=True)
+            check("指定不存在的版本时停止", proc.returncode != 0 and "找不到指定" in proc.stderr)
+            git("tag", "-d", "v1.10.0", "v1.9.0", cwd=mirror)
             before = len(visits)
             proc, skills = install_to("eq-no-release")
-            check("没有 release 时不访问 raw，不安装 main",
-                  proc.returncode != 0 and "无法读取 release 分支" in proc.stderr
+            check("没有稳定标签时不访问 raw，不安装 main",
+                  proc.returncode != 0 and "没有可用的稳定版本标签" in proc.stderr
                   and not skills.exists() and len(visits) == before)
         finally:
             server.shutdown()

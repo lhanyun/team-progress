@@ -2,11 +2,11 @@
 
 ## 1. 安装或升级
 
-> 帮我安装 team-progress：读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt 并按它完成安装。
+> 帮我安装 team-progress：读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt 并按它完成安装。
 
-[README 的终端命令](https://github.com/lhanyun/team-progress)会匿名解析 GitHub 的 release 分支，从固定提交下载安装器。安装只写 Skill 目录；首次配置需另行启动。
+[README 的终端命令](https://github.com/lhanyun/team-progress)会匿名解析 GitHub 上版本号最高的稳定标签，从固定提交下载安装器。安装只写 Skill 目录；首次配置需另行启动。
 
-已知发布版本时，可运行 `bash install.sh --ref <完整 SHA>`。可用 `--src` 指定可信本地克隆，或用 `--skills-dir` 明确目标目录。已装同一 SHA 时直接退出；版本不同或目标目录无标记时，由用户确认后使用 `--force`。安装标记 `.team-progress-install` 记录实际提交。
+运行 `bash install.sh` 安装最新稳定版，或用 `bash install.sh --ref v1.0.0` 指定版本。`--ref` 也接受完整提交 SHA。可用 `--src` 指定可信本地克隆，或用 `--skills-dir` 明确目标目录。已装同一 SHA 时直接退出；版本不同或目标目录无标记时，由用户确认后使用 `--force`。安装标记 `.team-progress-install` 记录实际提交。
 
 ## 2. 凭证配置（密钥不落 Git、不进日志）
 

@@ -8,15 +8,17 @@
 
 把这句话发给 WorkBuddy。安装公开 Skill 无需 GitHub Token。
 
-> 帮我安装 team-progress：读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt 并按它完成安装。
+> 帮我安装 team-progress：读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt 并按它完成安装。
 
 ### 其他 Agent
 
 如果 Agent 支持 Skill 和终端，把这句话发给它。
 
-> 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt，按说明安装，并用 `--skills-dir` 指定你使用的 Skill 目录。
+> 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt，按说明安装，并用 `--skills-dir` 指定你使用的 Skill 目录。
 
-也可以从 [release 分支](https://github.com/lhanyun/team-progress/tree/release) 下载整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。如果 Agent 不支持定时任务，可以在对话里手动生成周报。同步组会需要 Agent 能读取腾讯会议智能纪要。
+也可以下载[稳定版源码](https://github.com/lhanyun/team-progress/releases/latest)，解压后取出整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。如果 Agent 不支持定时任务，可以在对话里手动生成周报。同步组会需要 Agent 能读取腾讯会议智能纪要。
+
+默认安装最新稳定版。需要指定版本时，在安装提示词后加上「请安装 v1.0.0」。
 
 <details>
 <summary>终端安装命令</summary>
@@ -33,9 +35,30 @@
     command -v "$command_name" >/dev/null || die "缺少 $command_name。"
   done
   export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false
-  REF="$(git -c credential.helper= ls-remote --exit-code "$SOURCE" refs/heads/release)" ||
-    die "无法读取 release 分支，请检查 GitHub 网络或发布状态。"
-  SHA="$(printf '%s\n' "$REF" | awk '$2 == "refs/heads/release" {print $1}')"
+  VERSION="latest"
+  TAGS="$(git -c credential.helper= ls-remote --tags "$SOURCE" "refs/tags/v*")" ||
+    die "无法获取版本标签，请检查 GitHub 网络。"
+  RELEASE="$(printf '%s' "$TAGS" | python3 -c '
+import re, sys
+refs = {}
+for line in sys.stdin:
+    sha, ref = line.split()
+    refs[ref] = sha
+stable = {}
+for ref in refs:
+    match = re.fullmatch(r"refs/tags/v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)", ref)
+    if match:
+        stable[tuple(map(int, match.groups()))] = ref
+if not stable:
+    sys.exit("没有可用的稳定版本标签")
+requested = sys.argv[1]
+ref = stable[max(stable)] if requested == "latest" else "refs/tags/" + requested
+if ref not in stable.values():
+    sys.exit("找不到指定的稳定版本标签")
+print(ref.split("/")[-1], refs.get(ref + "^{}", refs[ref]))
+' "$VERSION")" || die "无法确定安装版本。"
+  SHA="${RELEASE#* }"
+  echo "team-progress $RELEASE"
   case "$SHA" in *[!0-9a-f]*|"") die "发布提交 SHA 不合法。" ;; esac
   [ "${#SHA}" -eq 40 ] || die "发布提交 SHA 不是 40 位。"
   TMP="$(mktemp)" || die "mktemp 失败。"

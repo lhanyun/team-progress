@@ -2,18 +2,20 @@
 
 - Repository: https://github.com/lhanyun/team-progress.git
 - Distribution: https://raw.githubusercontent.com/lhanyun/team-progress
-- Release ref: refs/heads/release
+- Release ref: refs/tags/vX.Y.Z
 - Installer: host-adapters/workbuddy/install.sh
 
 ## 安装
 
-用户要求安装时，执行下面的一段命令。它以匿名 Git 解析 release 到完整 SHA 从固定提交下载安装器，并由安装器校验 FETCH_HEAD、运行自检和落盘。公开安装不读取本机凭据或令牌。
+用户要求安装时，执行下面的一段命令。它用匿名 Git 按主、次、补丁版本号选择最大的稳定标签（忽略预发布版本），从标签对应的完整提交下载安装器，并由安装器校验 FETCH_HEAD、运行自检和落盘。公开安装不读取本机凭据或令牌。
+
+指定版本时，把命令中的 VERSION="latest" 改为用户指定的标签（如 v1.0.0）。找不到版本时停止。需要指定目录或确认升级时，把对应参数追加到最后的 bash 命令。
 
 目录选择依次使用显式 --skills-dir、环境变量 WORKBUDDY_SKILLS_DIR，或 WorkBuddy 候选目录。候选无效或歧义时，按安装器提示请用户确认。目标已安装同一 SHA 时复用，升级覆盖需确认后显式使用 --force。
 
 安装完成后核对 .team-progress-install 的 commit，并汇报安装位置与版本。此流程只安装 Skill。用户另外要求首次配置时，再读取 skills/team-progress/references/init.md；此时才处理数据仓、凭证和任务。
 
-GitHub 请求失败时报告具体原因和失败步骤。无法读取 raw 时，如果用户同意使用 Git 且 release 分支可匿名读取，可把 release 浅克隆到临时目录，确认其 HEAD 是本次解析的完整 SHA，从该提交执行安装器。若用户已提供可信克隆，也可用 --src 加固定 SHA 安装。版本无法确定时停止。
+GitHub 请求失败时报告具体原因和失败步骤。无法读取 raw 时，如果用户同意使用 Git，可按下方命令解析标签，再匿名浅克隆该标签到临时目录，确认其 HEAD 等于解析出的完整 SHA，从该提交执行安装器。若用户已提供可信克隆，也可用 --src 加固定 SHA 安装。版本无法确定时停止。
 
 ## 终端命令
 
@@ -30,9 +32,30 @@ GitHub 请求失败时报告具体原因和失败步骤。无法读取 raw 时�
     command -v "$command_name" >/dev/null || die "缺少 $command_name。"
   done
   export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false
-  REF="$(git -c credential.helper= ls-remote --exit-code "$SOURCE" refs/heads/release)" ||
-    die "无法读取 release 分支，请检查 GitHub 网络或发布状态。"
-  SHA="$(printf '%s\n' "$REF" | awk '$2 == "refs/heads/release" {print $1}')"
+  VERSION="latest"
+  TAGS="$(git -c credential.helper= ls-remote --tags "$SOURCE" "refs/tags/v*")" ||
+    die "无法获取版本标签，请检查 GitHub 网络。"
+  RELEASE="$(printf '%s' "$TAGS" | python3 -c '
+import re, sys
+refs = {}
+for line in sys.stdin:
+    sha, ref = line.split()
+    refs[ref] = sha
+stable = {}
+for ref in refs:
+    match = re.fullmatch(r"refs/tags/v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)", ref)
+    if match:
+        stable[tuple(map(int, match.groups()))] = ref
+if not stable:
+    sys.exit("没有可用的稳定版本标签")
+requested = sys.argv[1]
+ref = stable[max(stable)] if requested == "latest" else "refs/tags/" + requested
+if ref not in stable.values():
+    sys.exit("找不到指定的稳定版本标签")
+print(ref.split("/")[-1], refs.get(ref + "^{}", refs[ref]))
+' "$VERSION")" || die "无法确定安装版本。"
+  SHA="${RELEASE#* }"
+  echo "team-progress $RELEASE"
   case "$SHA" in *[!0-9a-f]*|"") die "发布提交 SHA 不合法。" ;; esac
   [ "${#SHA}" -eq 40 ] || die "发布提交 SHA 不是 40 位。"
   TMP="$(mktemp)" || die "mktemp 失败。"

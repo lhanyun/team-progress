@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # team-progress 一键安装（host-adapters/workbuddy/install.sh）
 #
-# 用法（版本一律显式 --ref <完整 commit SHA>；验收口径）：
-#   bash install.sh --ref <完整SHA> [--skills-dir <目录>] [--force]
+# 用法（默认安装最新稳定标签）：
+#   bash install.sh [--ref v1.0.0|完整SHA] [--skills-dir <目录>] [--force]
 #
 # 可选覆盖：--src <源仓地址>（默认 GitHub lhanyun/team-progress）
 #
@@ -17,7 +17,7 @@
 # 目标目录已存在但无安装标记 → 默认拒绝（--force 才覆盖）。
 # 原子性：临时目录建在目标 skills 目录同一文件系统（<skills>/.team-progress.tmp.$$），
 # 校验通过后 mv 原子落位；任一步失败不留下半安装状态。
-# 版本口径（M3/AI-14）：--ref 必须是完整 40 位十六进制 commit SHA；分支名/短 SHA 一律拒绝
+# 版本口径（M3/AI-14）：稳定标签解析为完整 SHA 后再安装；分支名/短 SHA 一律拒绝
 #   （封死绕过 FETCH_HEAD == --ref 断言、装上 main 浮动内容的路径）。
 # 目录歧义（M6/AI-14）：未显式指定 --skills-dir/WORKBUDDY_SKILLS_DIR 且 ~/.workbuddy 与
 #   <cwd>/.workbuddy 双候选 → 拒绝并列出候选（禁止猜测落点）；恰有一个候选已装过本技能时
@@ -52,20 +52,21 @@ die() {
 cleanup() {
   [ -n "${TMP_DIR:-}" ] && [ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR" || true
 }
+TMP_DIR=""
 trap cleanup EXIT
 
 # ---------------------------------------------------------------------------
 # 参数解析
 # ---------------------------------------------------------------------------
 
-REF=""
+REF="latest"
 SKILLS_DIR_ARG=""
 SRC="$SRC_DEFAULT"
 FORCE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ref) [ -n "${2:-}" ] || die "--ref 缺值：要安装的完整 commit SHA"; REF="$2"; shift 2 ;;
+    --ref) [ -n "${2:-}" ] || die "--ref 缺值：请提供稳定版本标签或完整 commit SHA"; REF="$2"; shift 2 ;;
     --skills-dir) [ -n "${2:-}" ] || die "--skills-dir 缺值"; SKILLS_DIR_ARG="$2"; shift 2 ;;
     --src) [ -n "${2:-}" ] || die "--src 缺值"; SRC="$2"; shift 2 ;;
     --force) FORCE=1; shift ;;
@@ -75,14 +76,75 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -n "$REF" ] || die "--ref 必填：要安装的完整 commit SHA（验收一律用完整 SHA）"
-
-# 版本口径（M3/AI-14）：--ref 强制完整 40 位十六进制 SHA——分支名（如 main）与短 SHA 一律
-# 拒绝，避免装上浮动/开发中提交（版本漂移防护；--ref main 会绕过 FETCH_HEAD == --ref 断言）。
-[[ "$REF" =~ ^[0-9a-f]{40}$ ]] || die "--ref 必须是完整 40 位十六进制 commit SHA（收到: ${REF}）：分支名/短 SHA 一律拒绝（M3 版本漂移防护）"
-
 command -v git >/dev/null 2>&1 || die "git 不可用：请先安装 git ≥ 2.30"
 command -v python3 >/dev/null 2>&1 || die "python3 不可用：本 Skill 脚本为纯标准库 Python 3"
+
+if [[ "$REF" != latest && ! "$REF" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ && ! "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+  die "--ref 需要稳定标签 vX.Y.Z 或完整 40 位提交 SHA"
+fi
+
+# 源仓账号名（Gitee PAT 的 basic-auth username 必须是令牌属主登录名）：
+# 1) TEAM_PROGRESS_GITEE_USER 显式覆盖；2) gitee.com 源仓经 API 解析（Bearer 头从
+#    stdin 读入，Token 不进 argv）；3) 其余 https 源仓用 "token"（部分令牌形态接受）。
+resolve_gitee_user() {
+  local out
+  if out=$(printf 'header = "Authorization: Bearer %s"\n' "$TEAM_PROGRESS_GITEE_TOKEN" | \
+      curl -K - -fsSL --max-time 20 "https://gitee.com/api/v5/user" 2>/dev/null); then
+    printf '%s' "$out" | python3 -c 'import json,sys
+try:
+    d = json.load(sys.stdin)
+    print(d.get("login") or "")
+except Exception:
+    pass' 2>/dev/null
+  fi
+  return 0
+}
+
+CREDENTIAL_OPTIONS=(-c credential.helper=)
+case "$SRC" in
+  http://*|https://*) export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false ;;
+esac
+# 旧私有 Gitee 源仓只在显式选择该 HTTPS 目的地时使用其令牌。
+case "$SRC" in
+  https://gitee.com/*)
+    if [ -n "${TEAM_PROGRESS_GITEE_TOKEN:-}" ]; then
+      if [ -z "${TEAM_PROGRESS_GITEE_USER:-}" ]; then
+        command -v curl >/dev/null 2>&1 || die "curl 不可用；请设置 TEAM_PROGRESS_GITEE_USER 为令牌属主登录名。"
+        TEAM_PROGRESS_GITEE_USER="$(resolve_gitee_user)"
+        [ -n "$TEAM_PROGRESS_GITEE_USER" ] || die "无法解析令牌属主；请检查 user_info 权限或设置 TEAM_PROGRESS_GITEE_USER。"
+      fi
+      export TEAM_PROGRESS_GITEE_USER TEAM_PROGRESS_GITEE_TOKEN
+      CREDENTIAL_OPTIONS+=(-c 'credential.helper=!f(){ [ "$1" = get ] || exit 0; allowed=0; while IFS= read -r field && [ -n "$field" ]; do if [ "$field" = host=gitee.com ]; then allowed=1; fi; done; if [ "${allowed:-0}" = 1 ]; then printf "username=%s\npassword=%s\n" "$TEAM_PROGRESS_GITEE_USER" "$TEAM_PROGRESS_GITEE_TOKEN"; fi; }; f')
+    fi
+    ;;
+esac
+
+if [[ ! "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+  TAGS="$(git "${CREDENTIAL_OPTIONS[@]}" ls-remote --tags "$SRC" "refs/tags/v*" 2> >(redact >&2))" ||
+    die "无法获取版本标签"
+  RELEASE="$(printf '%s' "$TAGS" | python3 -c '
+import re, sys
+refs = {}
+for line in sys.stdin:
+    sha, ref = line.split()
+    refs[ref] = sha
+stable = {}
+for ref in refs:
+    match = re.fullmatch(r"refs/tags/v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)", ref)
+    if match:
+        stable[tuple(map(int, match.groups()))] = ref
+if not stable:
+    sys.exit("没有可用的稳定版本标签")
+requested = sys.argv[1]
+ref = stable[max(stable)] if requested == "latest" else "refs/tags/" + requested
+if ref not in stable.values():
+    sys.exit("找不到指定的稳定版本标签")
+print(ref.split("/")[-1], refs.get(ref + "^{}", refs[ref]))
+' "$REF")" || die "无法确定安装版本。"
+  REF="${RELEASE#* }"
+  [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || die "发布提交 SHA 不合法。"
+  echo "team-progress $RELEASE"
+fi
 
 # ---------------------------------------------------------------------------
 # skills 目录解析：--skills-dir > WORKBUDDY_SKILLS_DIR > 已知候选路径探测
@@ -179,42 +241,6 @@ fi
 TMP_DIR="$SKILLS_DIR/.team-progress.tmp.$$"
 rm -rf "$TMP_DIR"
 mkdir -p "$TMP_DIR" || die "临时目录不可创建: $TMP_DIR"
-
-# 源仓账号名（Gitee PAT 的 basic-auth username 必须是令牌属主登录名）：
-# 1) TEAM_PROGRESS_GITEE_USER 显式覆盖；2) gitee.com 源仓经 API 解析（Bearer 头从
-#    stdin 读入，Token 不进 argv）；3) 其余 https 源仓用 "token"（部分令牌形态接受）。
-resolve_gitee_user() {
-  local out
-  if out=$(printf 'header = "Authorization: Bearer %s"\n' "$TEAM_PROGRESS_GITEE_TOKEN" | \
-      curl -K - -fsSL --max-time 20 "https://gitee.com/api/v5/user" 2>/dev/null); then
-    printf '%s' "$out" | python3 -c 'import json,sys
-try:
-    d = json.load(sys.stdin)
-    print(d.get("login") or "")
-except Exception:
-    pass' 2>/dev/null
-  fi
-  return 0
-}
-
-CREDENTIAL_OPTIONS=(-c credential.helper=)
-case "$SRC" in
-  http://*|https://*) export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false ;;
-esac
-# 旧私有 Gitee 源仓只在显式选择该 HTTPS 目的地时使用其令牌。
-case "$SRC" in
-  https://gitee.com/*)
-    if [ -n "${TEAM_PROGRESS_GITEE_TOKEN:-}" ]; then
-      if [ -z "${TEAM_PROGRESS_GITEE_USER:-}" ]; then
-        command -v curl >/dev/null 2>&1 || die "curl 不可用；请设置 TEAM_PROGRESS_GITEE_USER 为令牌属主登录名。"
-        TEAM_PROGRESS_GITEE_USER="$(resolve_gitee_user)"
-        [ -n "$TEAM_PROGRESS_GITEE_USER" ] || die "无法解析令牌属主；请检查 user_info 权限或设置 TEAM_PROGRESS_GITEE_USER。"
-      fi
-      export TEAM_PROGRESS_GITEE_USER TEAM_PROGRESS_GITEE_TOKEN
-      CREDENTIAL_OPTIONS+=(-c 'credential.helper=!f(){ [ "$1" = get ] || exit 0; allowed=0; while IFS= read -r field && [ -n "$field" ]; do if [ "$field" = host=gitee.com ]; then allowed=1; fi; done; if [ "${allowed:-0}" = 1 ]; then printf "username=%s\npassword=%s\n" "$TEAM_PROGRESS_GITEE_USER" "$TEAM_PROGRESS_GITEE_TOKEN"; fi; }; f')
-    fi
-    ;;
-esac
 
 fetch_once() {
   local out
