@@ -52,19 +52,44 @@ members/
 
 负责人和想用 Agent 查询进展的成员，按所用平台选择一条提示词。安装器会检查 Git、Python 3 和 curl，默认安装最新稳定版，下载 Skill 无需 GitHub Token。
 
-**WorkBuddy** · 复制下面这句话发送给 WorkBuddy。
+### WorkBuddy
 
 ```text
 帮我安装 team-progress：读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt 并按它完成安装。
 ```
 
-**其他 Agent** · 支持加载 Skill 和执行终端命令时，发送下面这句话。
+安装完成后，在 WorkBuddy 对话框输入 `/`，从「技能」列表中选择 `team-progress`。看到输入框开头出现技能名称后，就可以输入问题。
+
+### Codex
+
+把这句话发给 Codex，将稳定版安装到个人技能目录，方便在多个项目中使用。
+
+```text
+帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt
+按说明安装最新稳定版，执行安装器时加上 --skills-dir "$HOME/.agents/skills"。完成后告诉我安装位置和版本。
+```
+
+安装后，在输入框键入 `$`，选择 `team-progress`。如果列表里还没出现，重启 Codex 再试。
+
+**加入已有团队**时，在 Codex 中打开克隆到本机的团队数据仓库，发送下面这句话。把小林换成自己的姓名。
+
+```text
+$team-progress 请把当前项目绑定为我的默认团队数据仓库。我是小林，帮我查看本周进展和未完成的行动项。
+```
+
+**首次建组**时，负责人可以在下方「初始化并邀请成员」的提示词开头加上 `$team-progress`。建组后可以这样查看周报。
+
+```text
+$team-progress 请预览本周组周报，先列出需要我协调的问题，再按成员总结进展。只在对话中回复。
+```
+
+### 其他 Agent
+
+支持加载 Skill 和执行终端命令时，发送下面这句话。
 
 ```text
 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt，按说明安装，用 --skills-dir 指定你自己的技能目录。
 ```
-
-安装完成后，在 WorkBuddy 对话框输入 `/`，从「技能」列表中选择 `team-progress`。看到输入框开头出现技能名称后，就可以输入问题。其他 Agent 请用各自的技能调用方式。
 
 ## 负责人怎么创建团队
 
@@ -81,7 +106,7 @@ members/
 | 平台 | 负责人需要准备什么 |
 | --- | --- |
 | WorkBuddy | 在 WorkBuddy 中启用并授权**腾讯会议插件**。Skill 优先调用该插件，插件无法读取时可复用已登录的 `tmeet`。已有授权可用时无需另填 Key。 |
-| 其他 Agent | 配置**腾讯会议 MCP**。在腾讯会议 AI Skill 专区获取 Key（Token），通过 Agent 的凭证设置提供给 MCP，环境变量名为 `TENCENT_MEETING_TOKEN`。请勿把 Key 发到对话或写入仓库。 |
+| Codex 和其他 Agent | 配置**腾讯会议 MCP**。在腾讯会议 AI Skill 专区获取 Key（Token），通过 Agent 的凭证设置提供给 MCP，环境变量名为 `TENCENT_MEETING_TOKEN`。请勿把 Key 发到对话或写入仓库。 |
 
 **周期会议号可选。** 固定会议号的组会可以直接填写会议号。如果每场号码不同，留空会议号，改用系列会议 ID 或主题关键词匹配。暂时不接入会议也可以先用进展查询和周报。
 
@@ -122,7 +147,7 @@ members/
 
 ### 组会前查进度
 
-在 WorkBuddy 中选中 `team-progress`，粘贴下面的提示词即可预览本周进展。
+在 WorkBuddy 中输入 `/`，在 Codex 中输入 `$`，选中 `team-progress` 后粘贴下方提示词。图中展示的是 WorkBuddy 的输入框。
 
 ![WorkBuddy 输入框中已选中 team-progress，正在请求预览本周组周报](assets/workbuddy-weekly-preview.png)
 
