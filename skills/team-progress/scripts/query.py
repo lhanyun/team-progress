@@ -14,12 +14,12 @@ from common import (
     GitError, TeamProgressError, WEEKLY_STATE, load_json, parse_goals_text, parse_ledger_text, parse_team_config,
     parse_update_text, period_start_for, redact, run_git, validate_date, validate_record_id, write_json_atomic,
 )
+from check_update import UPDATE_PATH_RE
 from render_weekly import render_snapshot, updates_by_member, with_source_files
 
 
 PERIOD = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 WEEKLY = re.compile(rf"weekly/({PERIOD})\.md")
-UPDATE = re.compile(rf"members/[a-z0-9][a-z0-9-]{{0,31}}/updates/({PERIOD})\.md")
 LEDGER = "actions/ledger.md"
 
 
@@ -114,7 +114,7 @@ def select_files(args, files, config):
             if len(matches) != 1:
                 raise TeamProgressError("成员姓名没有唯一匹配。请提供 member_id。")
             member = matches[0]
-        files = [path for path in files if path.startswith(f"members/{member.member_id}/")]
+        files = [path for path in files if path.startswith(f"members/{member.folder}/")]
     grouped = updates_by_member(files, config, period)
     paths = [path for group in grouped.values() for path in group]
     if args.mode == "member":
@@ -151,14 +151,16 @@ def answer_data(args, repo, commit, files, source):
         else:
             raw = read_file(repo, commit, path)
             document = {"path": path}
-        match = UPDATE.fullmatch(path)
+        match = UPDATE_PATH_RE.fullmatch(path)
         if match:
-            member_id = path.split("/")[1]
+            member = team.member_by_folder(match["folder"])
+            member_id = member.member_id
+            document["member_id"] = member_id
             if member_id not in members:
-                goal_path = f"members/{member_id}/goals.md"
+                goal_path = f"members/{member.folder}/goals.md"
                 goals = parse_goals_text(read_file(repo, commit, goal_path)) if goal_path in files else []
                 members[member_id] = {
-                    "name": redact(team.member_by_id(member_id).name or member_id),
+                    "name": redact(member.name or member_id),
                     "goals": {goal["id"]: redact(goal["title"]) for goal in goals if goal["title"]},
                 }
         limit = 2000 if args.mode == "recent" and match else 8000
@@ -178,13 +180,13 @@ def brief_answer_data(result):
     for doc in result["documents"]:
         path = doc["path"]
         text = doc["text"]
-        match = UPDATE.fullmatch(path)
+        match = UPDATE_PATH_RE.fullmatch(path)
         if match:
-            member = result["members"][path.split("/")[1]]
+            member = result["members"][doc["member_id"]]
             update = parse_update_text(text)
             goals = member["goals"]
             linked = [goals[key] for key in update["goals"] if key in goals]
-            entry = {"name": member["name"], "date": match[1], "update": update["body"]}
+            entry = {"name": member["name"], "date": match["date"], "update": update["body"]}
             if linked:
                 entry["linked_goals"] = linked
             elif goals:

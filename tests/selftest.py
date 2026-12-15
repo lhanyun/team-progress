@@ -986,13 +986,24 @@ def test_name_only_roster(tmp):
     check("名册仅有姓名时保存稳定编号并建立成员说明",
           roster == [{"name": "张三", "member_id": "member-001"},
                      {"name": "李四", "member_id": "member-002"}]
-          and (repo / "members/member-002/updates/README.md").is_file(), first.stdout[:150])
+          and (repo / "members/李四/updates/README.md").is_file(), first.stdout[:150])
     config = repo / "team.yaml"
     saved = config.read_bytes()
     rerun = run_py("init_repo.py", "--repo", repo, "--json")
     check("姓名名册重跑不重新分配或修改配置",
           rerun.returncode == 0 and json.loads(rerun.stdout)["created_count"] == 0 and config.read_bytes() == saved)
     commit_all(repo, "initialize names")
+    base = git("rev-parse", "HEAD", cwd=repo).stdout.strip()
+    write(repo / "members/张三/updates/2026-12-15.md", "完成实验 3")
+    commit_all(repo, "Tuesday progress")
+    validation = run_py("check_update.py", "--repo", repo, "--base", base)
+    query = run_py("query.py", "member", "--member", "张三", "--brief", "--local", "--repo", repo)
+    report = run_py("render_weekly.py", "--repo", repo, "--period", "2026-12-15", "--dry-run")
+    check("中文目录可提交、按姓名查询、进入周报和提交明细",
+          validation.returncode == query.returncode == report.returncode == 0
+          and "完成实验 3" in query.stdout and "完成实验 3" in report.stdout
+          and "张三 Tuesday progress" in report.stdout and "path_forbidden" not in report.stdout,
+          validation.stdout + query.stderr + report.stderr)
     data = config.read_text()
     before = data[:data.index("members:")]
     after = data[data.index("state:"):]
@@ -1002,7 +1013,26 @@ def test_name_only_roster(tmp):
     ids = {member.name: member.member_id for member in common.load_team_config(repo).members}
     check("姓名名单顺序变化后复用已有编号，新人只补自己的目录",
           ids == {"李四": "member-002", "张三": "member-001", "O'Connor #3": "member-003"}
-          and (repo / "members/member-003/updates/README.md").is_file())
+          and (repo / "members/O'Connor #3/updates/README.md").is_file())
+    check("名册调序保留成员目录，索引链接可处理特殊字符",
+          (repo / "members/张三/updates/2026-12-15.md").read_text() == "完成实验 3"
+          and not (repo / "members/member-001").exists()
+          and "O%27Connor%20%233/updates/" in (repo / "members/README.md").read_text())
+    legacy = new_repo(tmp, "legacy-folders", team_yaml=TEAM_YAML_TWO_DIM)
+    write(legacy / "members/alice/updates/2026-12-15.md", "保留原进度")
+    result = run_py("init_repo.py", "--repo", legacy, "--json")
+    index = legacy / "members/README.md"
+    check("已有编号目录通过姓名索引访问", result.returncode == 0
+          and "[Alice](./alice/updates/)" in index.read_text()
+          and (legacy / "members/alice/updates/2026-12-15.md").read_text() == "保留原进度")
+    write(index, "自定义目录说明")
+    run_py("init_repo.py", "--repo", legacy, "--json")
+    check("已有团队自定义目录说明保留", index.read_text() == "自定义目录说明")
+    write(config, before + "members: [张三, '../外部', '张/三']\n" + after)
+    safe = run_py("init_repo.py", "--repo", repo, "--json")
+    check("无法用于目录的名称退回安全编号", safe.returncode == 0
+          and not (repo / "外部").exists()
+          and not (repo / "members/张").exists(), safe.stderr)
     write(config, before + "members: [张三, 张三]\n\n" + after)
     duplicate = run_py("init_repo.py", "--repo", repo, "--json")
     check("重名且无法区分时拒绝分配", duplicate.returncode == 2 and "同名成员" in duplicate.stderr)

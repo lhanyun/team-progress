@@ -69,10 +69,10 @@ def file_at(repo: Path, ref: str, path: str):
 def updates_by_member(files, config, period=None):
     """按文件日期选取整周，未指定时取有成员更新的最近一周。"""
     weeks = {}
-    registered = {member.member_id for member in config.members}
+    registered = {member.folder: member.member_id for member in config.members}
     for path in sorted(files):
         match = UPDATE_PATH_RE.fullmatch(path)
-        if not match or match["member_id"] not in registered:
+        if not match or match["folder"] not in registered:
             continue
         try:
             day = date.fromisoformat(match["date"])
@@ -80,7 +80,7 @@ def updates_by_member(files, config, period=None):
             continue
         week = period_start_for(day, config.cadence)
         if period is None or week == period:
-            weeks.setdefault(week, {}).setdefault(match["member_id"], []).append(path)
+            weeks.setdefault(week, {}).setdefault(registered[match["folder"]], []).append(path)
     return weeks[max(weeks)] if weeks else {}
 
 
@@ -89,7 +89,7 @@ def member_commits(repo: Path, config, period: date, baseline: str, source_commi
     revision_range = f"{baseline}..{source_commit}" if baseline else source_commit
     candidates = run_git(["log", "--no-merges", "--format=%H%x00%s", revision_range,
                           "--", "members/"], cwd=repo).stdout.splitlines()
-    names = {member.member_id: member.name for member in config.members}
+    names = {member.folder: member.name for member in config.members}
     commits, warnings = [], []
     checked = flagged = 0
     for candidate in candidates:
@@ -120,7 +120,7 @@ def member_commits(repo: Path, config, period: date, baseline: str, source_commi
             continue
         checked += 1
         if members:
-            labels = {names.get(member_id) or member_id for member_id in members}
+            labels = {names.get(folder) or folder for folder in members}
             commits.append({"sha": sha, "member_label": "、".join(sorted(labels)), "subject": subject})
         invalid_paths = [path for status, path in changes if not update_path_allowed(config, path, status)]
         if invalid_paths or period_warnings:
@@ -279,7 +279,7 @@ def render_snapshot(repo, config, period, c_t, baseline):
     updates = {}
     blockers = []
     for member in config.members:
-        goals_path = safe_path("members", member.member_id, "goals.md")
+        goals_path = safe_path("members", member.folder, "goals.md")
         goals_text = file_at(repo, c_t, goals_path)
         if goals_text is not None:
             sources.append(goals_path)
@@ -398,9 +398,9 @@ def main():
         baseline = entry.get("baseline_commit", (prev_entry or {}).get("last_source_commit")) or ""
 
         # 工作区必须干净（内容路径），保证读取 == C_t 内容
-        status = run_git(["status", "--porcelain"], cwd=repo)
-        for line in status.stdout.splitlines():
-            changed = line[3:].strip()
+        status = run_git(["status", "--porcelain", "-z", "--no-renames"], cwd=repo)
+        for line in status.stdout.split("\0"):
+            changed = line[3:]
             if changed and is_content_path(changed):
                 raise TeamProgressError("工作区内容路径不干净: %s（先提交或暂存）" % changed)
 

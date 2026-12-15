@@ -1,10 +1,10 @@
 # 成员档案、阶段目标与进展
 
-成员维护本人的 `profile.md`。负责人维护 `members/<member_id>/goals.md`，逐项目定期限和验收标准；目标 ID `G-<member_id>-NN` 递增且不复用。状态为 `active`、`at_risk`、`done` 或 `closed`。验收达成记 `done`，只有负责人关闭目标。周报按本期实际提交汇总进展。
+先从 `members/README.md` 按姓名找到目录，或读取名册的 `folder`（缺省时使用 `member_id`）。成员维护本人的 `profile.md`。负责人维护 `members/<成员目录>/goals.md`，逐项目定期限和验收标准；目标 ID `G-<member_id>-NN` 递增且不复用。状态为 `active`、`at_risk`、`done` 或 `closed`。验收达成记 `done`，只有负责人关闭目标。周报按本期实际提交汇总进展。
 
 ## 成员提交进展
 
-1. 在团队数据仓的默认分支先运行 `git pull --rebase`。在自己的 `members/<member_id>/updates/` 目录新建 `YYYY-MM-DD.md`，用实际日期命名。同日补充修改原文件，可每日记录、每周一次或补交往期进展。
+1. 在团队数据仓的默认分支先运行 `git pull --rebase`。在自己的 `members/<成员目录>/updates/` 目录新建 `YYYY-MM-DD.md`，用实际日期命名。同日补充修改原文件，可每日记录、每周一次或补交往期进展。
 2. 用自然语言写下实际进展，遇到的困难和接下来的计划按需补充。标题、章节和目标编号都可省略。参考[示例](../templates/update.md)。
 3. 只暂存本人的更新文件，提交后校验待推送内容。普通更新不需要提交 PR 或由负责人批准。
 

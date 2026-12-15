@@ -29,7 +29,7 @@ from common import (  # noqa: E402
 )
 
 UPDATE_PATH_RE = re.compile(
-    r"^members/(?P<member_id>[a-z0-9][a-z0-9-]{0,31})/updates/(?P<date>\d{4}-\d{2}-\d{2})\.md$"
+    r"^members/(?P<folder>[^/]+)/updates/(?P<date>\d{4}-\d{2}-\d{2})\.md$"
 )
 
 def changed_files(repo: Path, base: str | None, head: str):
@@ -46,7 +46,7 @@ def changed_files(repo: Path, base: str | None, head: str):
 def update_path_allowed(config, path, status):
     """仅接受名册中的成员更新路径，且不能删除或替换文件类型。"""
     match = UPDATE_PATH_RE.fullmatch(path)
-    return bool(match and status in ("A", "M") and config.member_by_id(match["member_id"]))
+    return bool(match and status in ("A", "M") and config.member_by_folder(match["folder"]))
 
 
 def file_at_ref(repo: Path, ref: str, path: str):
@@ -93,7 +93,7 @@ def main():
                 if not update_path_allowed(config, path, status):
                     fail("path", "path_forbidden", "提交 %s 不能修改 %s（%s）" % (sha[:12], path, status))
                     continue
-                members.add(UPDATE_PATH_RE.fullmatch(path)["member_id"])
+                members.add(UPDATE_PATH_RE.fullmatch(path)["folder"])
         if len(members) > 1:
             fail("path", "path_forbidden", "一个待推送范围只能包含一个成员的更新目录。")
 
@@ -102,7 +102,8 @@ def main():
             if not update_path_allowed(config, path, status):
                 continue
             match = UPDATE_PATH_RE.fullmatch(path)
-            member_id, period = match["member_id"], match["date"]
+            member = config.member_by_folder(match["folder"])
+            period = match["date"]
             try:
                 validate_date(period)
             except ConfigError as exc:
@@ -111,11 +112,11 @@ def main():
             update = parse_update_text(file_at_ref(repo, args.head, path) or "")
             if not update["body"]:
                 fail("field", "empty_update", "%s 请写一点实际进展" % path)
-            if update["member"] is not None and str(update["member"]) != member_id:
+            if update["member"] is not None and str(update["member"]) != member.member_id:
                 fail("path", "path_forbidden", "%s 的 member 与目录不一致" % path)
             if not update["goals"]:
                 continue
-            goals = file_at_ref(repo, args.base, f"members/{member_id}/goals.md")
+            goals = file_at_ref(repo, args.base, f"members/{member.folder}/goals.md")
             goals_by_id = {goal["id"]: goal for goal in parse_goals_text(goals or "")}
             for goal_id in update["goals"]:
                 goal = goals_by_id.get(goal_id)

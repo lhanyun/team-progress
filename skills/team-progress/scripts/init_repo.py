@@ -3,7 +3,7 @@
 
 职责：
   1. 校验数据仓库为 Git 工作区，team.yaml 可解析、名册合法（member_id 规则/保留名/不重复）。
-  2. 脚手架：members/<member_id>/{profile.md,goals.md,updates/}、meetings/、
+  2. 脚手架：members/<成员目录>/{profile.md,goals.md,updates/}、meetings/、
      actions/ledger.md、weekly/、meetings/_state.json、weekly/_state.json。
      已有文件一律保留（存在即跳过），模板绝不覆盖用户数据。
   3. 记录 state.initialized_at（仅首次写入）与 state.tasks.<name>（registered /
@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from html import escape
+from urllib.parse import quote
 from itertools import count
 import json
 import re
@@ -42,6 +44,8 @@ from common import (  # noqa: E402
     run_git,
     utc_now_iso,
     validate_member_id,
+    validate_folder,
+    folder_key,
     write_json_atomic,
 )
 
@@ -91,8 +95,8 @@ def render_goals(member_id: str) -> str:
     )
 
 BRANCH_PROTECTION_GUIDE = """数据仓默认分支 %s：允许团队成员普通推送，禁止强制推送和删除。
-  成员先运行 scripts/check_update.py 校验本地进度提交（见 references/member-updates.md）。
-  周报从 Git 直接诊断成员进度提交的身份及路径异常。"""
+  成员可在 members/README.md 按姓名打开进度目录。
+  周报按成员目录归集进度。"""
 
 
 def branch_protection_guide(default_branch):
@@ -182,26 +186,63 @@ def normalize_roster(raw: dict, repo: Path):
 
     names = Counter(member["name"] for member in members)
     member_dir = repo / MEMBERS_DIR
-    previous = roster_ids_at_head(repo) if any(not member["member_id"] for member in members) else {}
-    used = seen | set(previous.values())
+    if member_dir.is_symlink():
+        raise ConfigError("成员根目录不能是符号链接")
+    previous = roster_at_head(repo)
+    previous_names = Counter(name for name, folder in previous.values())
+    ids_by_name = {name: mid for mid, (name, folder) in previous.items() if previous_names[name] == 1}
+    used = seen | set(previous)
     if member_dir.is_dir():
         used.update(path.name for path in member_dir.iterdir())
+    occupied = {folder_key(item) for item in used}
+    occupied.update(folder_key(folder) for name, folder in previous.values())
     high = max((int(mid.split("-")[1]) for mid in used if re.fullmatch(r"member-[0-9]+", mid)), default=0)
     numbering = count(high + 1)
+    for member in members:
+        if member["member_id"]:
+            occupied.add(folder_key(str(member.get("folder", member["member_id"]))))
+    assigned = set()
     for member in members:
         if not member["member_id"]:
             if names[member["name"]] > 1:
                 raise ConfigError("同名成员 %r 请先在姓名中加区分信息。" % member["name"])
-            confirmed_id = previous.get(member["name"])
+            confirmed_id = ids_by_name.get(member["name"])
             if confirmed_id and confirmed_id not in seen:
                 member["member_id"] = confirmed_id
                 seen.add(confirmed_id)
             else:
-                member["member_id"] = "member-%03d" % next(numbering)
+                mid = "member-%03d" % next(numbering)
+                while mid in occupied:
+                    mid = "member-%03d" % next(numbering)
+                member["member_id"] = mid
+                folder = member["name"]
+                try:
+                    validate_folder(folder)
+                except ConfigError:
+                    folder = mid
+                if folder_key(folder) in occupied:
+                    folder = mid
+                member["folder"] = folder
+        mid = member["member_id"]
+        if mid in previous:
+            old_folder = previous[mid][1]
+            if member.get("folder", old_folder) != old_folder:
+                raise ConfigError(f"请保留已有成员目录：{old_folder}")
+            if old_folder != mid:
+                member["folder"] = old_folder
+        folder = member.get("folder", mid)
+        validate_folder(folder)
+        key = folder_key(folder)
+        if key in assigned:
+            raise ConfigError(f"成员目录重复：{folder}")
+        if (member_dir / folder).is_symlink() or (member_dir / folder / "updates").is_symlink():
+            raise ConfigError(f"成员目录不能是符号链接：{folder}")
+        assigned.add(key)
+        occupied.add(key)
     return members
 
 
-def roster_ids_at_head(repo: Path):
+def roster_at_head(repo: Path):
     """重新提交姓名列表时，复用已提交名册中唯一匹配的成员编号。"""
     previous = run_git(["show", "HEAD:team.yaml"], cwd=repo, check=False)
     if previous.returncode:
@@ -209,17 +250,37 @@ def roster_ids_at_head(repo: Path):
     raw = load_yaml_text(previous.stdout)
     if not isinstance(raw, dict) or not isinstance(raw.get("members"), list):
         return {}
-    pairs = [
-        (item["name"].strip(), item["member_id"]) for item in raw["members"]
-        if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("member_id"), str)
-    ]
-    names = Counter(name for name, _ in pairs)
     result = {}
-    for name, mid in pairs:
-        if names[name] == 1:
+    for item in raw["members"]:
+        if isinstance(item, dict) and item.get("member_id"):
+            mid = str(item["member_id"])
             validate_member_id(mid)
-            result[name] = mid
+            folder = item.get("folder", mid)
+            validate_folder(folder)
+            result[mid] = (str(item.get("name") or mid).strip(), folder)
     return result
+
+
+def update_member_index(repo, members, plan):
+    """只维护自动生成的姓名索引，保留已有的自定义说明。"""
+    path = repo / MEMBERS_DIR / "README.md"
+    marker = "<!-- team-progress:member-index -->"
+    if path.is_symlink() or (not members and not path.exists()):
+        return
+    old = path.read_text(encoding="utf-8") if path.exists() else None
+    if old is not None and not old.startswith(marker + "\n"):
+        return
+    lines = [marker, "# 成员进度目录", "", "点击姓名打开个人进度目录。", ""]
+    for member in sorted(members, key=lambda m: m["name"]):
+        label = re.sub(r"([\\\[\]*_`])", r"\\\1", escape(member["name"], quote=False))
+        folder = member.get("folder", member["member_id"])
+        suffix = "" if member["name"] == folder else f" · {escape(folder, quote=False)}"
+        lines.append(f"- [{label}](./{quote(folder)}/updates/){suffix}")
+    text = "\n".join(lines) + "\n"
+    if old != text:
+        path.write_text(text, encoding="utf-8")
+        plan.append({"item": "members/README.md", "action": "created" if old is None else "updated",
+                     "note": "成员进度索引"})
 
 
 def roster_value(value):
@@ -377,7 +438,11 @@ def main():
 
     try:
         members = normalize_roster(raw, repo)
-        if any(not isinstance(item, dict) or not item.get("member_id") for item in raw.get("members") or []):
+        if any(
+            not isinstance(item, dict) or not item.get("member_id")
+            or item.get("folder") != member.get("folder")
+            for item, member in zip(raw.get("members") or [], members)
+        ):
             assign_roster_ids(team_yaml, members)
     except ConfigError as exc:
         print("错误: 名册校验失败: %s" % exc, file=sys.stderr)
@@ -397,15 +462,17 @@ def main():
 
     for member in members:
         mid = member["member_id"]
-        ensure_dir(repo, "%s/%s" % (MEMBERS_DIR, mid), plan)
-        ensure_dir(repo, "%s/%s/updates" % (MEMBERS_DIR, mid), plan)
-        ensure_member_file(repo, "%s/%s/profile.md" % (MEMBERS_DIR, mid),
+        folder = member.get("folder", mid)
+        ensure_dir(repo, "%s/%s" % (MEMBERS_DIR, folder), plan)
+        ensure_dir(repo, "%s/%s/updates" % (MEMBERS_DIR, folder), plan)
+        ensure_member_file(repo, "%s/%s/profile.md" % (MEMBERS_DIR, folder),
                            render_profile(member, roles, dimensions), plan)
-        ensure_member_file(repo, "%s/%s/goals.md" % (MEMBERS_DIR, mid),
+        ensure_member_file(repo, "%s/%s/goals.md" % (MEMBERS_DIR, folder),
                            render_goals(mid), plan)
-        ensure_file_from_template(repo, "%s/%s/updates/README.md" % (MEMBERS_DIR, mid),
+        ensure_file_from_template(repo, "%s/%s/updates/README.md" % (MEMBERS_DIR, folder),
                                   TEMPLATES / "updates-readme.md", plan)
 
+    update_member_index(repo, members, plan)
     ensure_file_from_template(repo, ACTIONS_DIR + "/ledger.md", TEMPLATES / "ledger.md", plan)
 
     meetings_state = repo / MEETINGS_STATE
@@ -446,6 +513,7 @@ def main():
         print(json.dumps({
             "repo": str(repo),
             "members": [m["member_id"] for m in members],
+            "folders": {m["member_id"]: m.get("folder", m["member_id"]) for m in members},
             "roster": [{"name": m["name"], "member_id": m["member_id"]} for m in members],
             "plan": plan,
             "created_count": len(created),
@@ -459,7 +527,7 @@ def main():
             note = "（%s）" % p["note"] if p["note"] else ""
             print("  %-8s %s %s" % (p["action"], p["item"], note))
         print("小计: created=%d kept=%d" % (len(created), len(plan) - len(created)))
-        print("成员名册: %s" % (", ".join(f"{m['name']} ({m['member_id']})" for m in members) or "（空）"))
+        print("成员名册: %s" % (", ".join(f"{m['name']} (members/{m.get('folder', m['member_id'])}/updates/)" for m in members) or "（空）"))
         print("默认分支: %s（首推与推送口径见 references/data-conventions.md §推送协议）"
               % (default_branch or "未探测到，按通用「默认分支」处理"))
         print(branch_protection_guide(default_branch))

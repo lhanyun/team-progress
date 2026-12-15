@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -503,10 +504,30 @@ def detect_default_branch(url: str, timeout: float = 45.0):
 # ---------------------------------------------------------------------------
 
 
+def folder_key(value):
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def validate_folder(folder):
+    """目录只允许一个跨平台可用的路径段。"""
+    if (not isinstance(folder, str) or not folder or folder.startswith(".")
+            or folder != folder.strip() or folder.endswith(".")
+            or len(folder.encode("utf-8")) > 240
+            or re.search(r'[<>:"/\\|?*\x00-\x1f\x7f]', folder)
+            or folder_key(folder) == "readme.md"
+            or re.fullmatch(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?", folder)):
+        raise ConfigError(f"成员目录名不可用：{folder!r}")
+
+
 @dataclass
 class Member:
     member_id: str
     name: str = ""
+    folder: str = ""
+
+    def __post_init__(self):
+        if not self.folder:
+            self.folder = self.member_id
 
 
 @dataclass
@@ -519,6 +540,9 @@ class TeamConfig:
     meeting_selector: str = ""
     mcp_enabled: bool = True
     raw: dict = field(default_factory=dict)
+
+    def member_by_folder(self, folder):
+        return next((m for m in self.members if m.folder == folder), None)
 
     def member_by_id(self, member_id):
         for m in self.members:
@@ -556,6 +580,7 @@ def parse_team_config(text: str) -> TeamConfig:
 
     members = []
     seen = set()
+    folders = set()
     for item in raw.get("members") or []:
         if not isinstance(item, dict):
             raise ConfigError("名册尚未分配成员编号，请先运行 scripts/init_repo.py。")
@@ -566,7 +591,12 @@ def parse_team_config(text: str) -> TeamConfig:
         if mid in seen:
             raise ConfigError("member_id 重复: %r" % mid)
         seen.add(mid)
-        members.append(Member(member_id=mid, name=str(item.get("name") or mid)))
+        folder = item.get("folder", mid)
+        validate_folder(folder)
+        if folder_key(folder) in folders:
+            raise ConfigError(f"成员目录重复：{folder}")
+        folders.add(folder_key(folder))
+        members.append(Member(member_id=mid, name=str(item.get("name") or mid), folder=folder))
 
     integrations = raw.get("integrations") or {}
     tm = integrations.get("tencent_meeting") or {}

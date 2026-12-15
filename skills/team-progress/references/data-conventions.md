@@ -8,7 +8,8 @@
 <data-repo>/
 ├── team.yaml                  # 团队配置（见 templates/team.yaml）
 ├── members/
-│   └── <member_id>/           # member_id 稳定，登记于 team.yaml 名册
+│   ├── README.md              # 按姓名链接到各成员的 updates/
+│   └── <成员目录>/             # 名册中的 folder，旧记录沿用 member_id
 │       ├── profile.md         # 按配置的信息维度组织
 │       ├── goals.md           # 阶段目标 G-<member_id>-NN
 │       └── updates/
@@ -28,9 +29,9 @@
 
 | 路径 | 唯一写入者 |
 |---|---|
-| `members/<id>/profile.md`、`goals.md` | 成员本人维护档案，负责人维护目标 |
-| `members/<id>/updates/README.md` | 初始化生成，负责人维护说明 |
-| `members/<id>/updates/YYYY-MM-DD.md` | 成员本人按期填写，校验本地提交后直接推送 |
+| `members/<成员目录>/profile.md`、`goals.md` | 成员本人维护档案，负责人维护目标 |
+| `members/<成员目录>/updates/README.md` | 初始化生成，负责人维护说明 |
+| `members/<成员目录>/updates/YYYY-MM-DD.md` | 成员本人按期填写，校验本地提交后直接推送 |
 | `meetings/<记录ID>.md`、`meetings/_state.json` | 组会同步任务 |
 | `actions/ledger.md` | 负责人（行动项确认流程） |
 | `weekly/_state.json` | 组周报任务，记录成功响应的源提交和基线 |
@@ -39,6 +40,7 @@
 
 ## 稳定 ID 与去重键
 
+- `folder` 记录个人目录名。初始化默认使用姓名，名称不适合做目录或与已有目录冲突时使用编号。已有记录缺少此字段时沿用编号目录。
 - `member_id`：初始化从姓名生成后写入名册。改显示名或调整顺序保留编号；新增成员使用新编号。
 - 目标 `G-<member_id>-NN`：成员内递增，不复用；状态 `active | at_risk | done | closed`（`done` = 验收标准达成，`closed` = 放弃/关闭，仅负责人操作；周报进展计算依据 = 本期 update 关联内容，目标状态仅作汇总展示）。
 - 行动项 `A-NNN`：确认入账时分配。**匹配键 = 来源会议记录ID + 会议内事项序号**；重复确认命中该键则沿用原 `A-NNN` 更新，未命中才分配新 ID。台账 `来源` 列格式 `<会议记录ID>#<事项序号>`，非会议来源留空。
