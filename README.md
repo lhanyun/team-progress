@@ -64,7 +64,7 @@ members/
 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/main/llms.txt，按说明安装，用 --skills-dir 指定你自己的技能目录。
 ```
 
-安装完成后，在对话里选中或引用 `team-progress`，再发送下面的提示词。示例中的姓名、目标和日期都可以替换。
+安装完成后，在 WorkBuddy 对话框输入 `/`，从「技能」列表中选择 `team-progress`。看到输入框开头出现技能名称后，就可以输入问题。其他 Agent 请用各自的技能调用方式。
 
 ## 负责人怎么创建团队
 
@@ -121,6 +121,10 @@ members/
 ## 负责人怎么跟进团队
 
 ### 组会前查进度
+
+在 WorkBuddy 中选中 `team-progress`，粘贴下面的提示词即可预览本周进展。
+
+![WorkBuddy 输入框中已选中 team-progress，正在请求预览本周组周报](assets/workbuddy-weekly-preview.png)
 
 ```text
 请预览本周组周报，按名册逐人对照目标和进展。先列需要我协调的问题，再列已完成的工作。
