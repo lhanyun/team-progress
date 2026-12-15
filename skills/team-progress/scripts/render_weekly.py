@@ -66,6 +66,24 @@ def file_at(repo: Path, ref: str, path: str):
     return proc.stdout
 
 
+def updates_by_member(files, config, period=None):
+    """按文件日期选取整周，未指定时取有成员更新的最近一周。"""
+    weeks = {}
+    registered = {member.member_id for member in config.members}
+    for path in sorted(files):
+        match = UPDATE_PATH_RE.fullmatch(path)
+        if not match or match["member_id"] not in registered:
+            continue
+        try:
+            day = date.fromisoformat(match["date"])
+        except ValueError:
+            continue
+        week = period_start_for(day, config.cadence)
+        if period is None or week == period:
+            weeks.setdefault(week, {}).setdefault(match["member_id"], []).append(path)
+    return weeks[max(weeks)] if weeks else {}
+
+
 def member_commits(repo: Path, config, period: date, baseline: str, source_commit: str):
     """以变更的 updates 路径归属提交，且略过 README 和其它脚手架。"""
     revision_range = f"{baseline}..{source_commit}" if baseline else source_commit
@@ -92,10 +110,10 @@ def member_commits(repo: Path, config, period: date, baseline: str, source_commi
                 update_date = date.fromisoformat(match["date"])
             except ValueError:
                 update_date = None
-            if update_date is None or update_date != period_start_for(update_date, config.cadence):
+            if update_date is None:
                 has_relevant_change = True
                 period_warnings.append("- WARN: period_mismatch · %s · %s" % (sha[:10], path))
-            elif update_date == period:
+            elif period_start_for(update_date, config.cadence) == period:
                 has_relevant_change = True
                 members.add(parts[1])
         if not has_relevant_change:
@@ -134,11 +152,17 @@ def render_report(config, period: date, c_t, baseline, updates, ledger, commits,
         if not member_updates:
             lines.append("")
             continue
+        for day, note in member_updates["notes"]:
+            lines.append("#### %s · 成员更新" % day)
+            lines.extend("> " + line for line in note.splitlines())
+            lines.append("")
         goals_by_id = {g["id"]: g for g in member_updates["goals"]}
         for goal in member_updates["goals"]:
             agg = member_updates["per_goal"].get(goal["id"], {"进展": [], "产出": [], "阻塞": []})
             lines.append("#### %s · %s" % (goal["id"], goal["title"] or "（未命名目标）"))
             lines.append("- 状态: %s ｜ 期限: %s" % (goal.get("status", "active"), goal.get("due") or "无"))
+            if not any(agg.values()) and member_updates["notes"]:
+                continue
             lines.append("- 进展: %s" % ("；".join(agg["进展"]) or "无"))
             lines.append("- 产出: %s" % ("；".join(agg["产出"]) or "无"))
             lines.append("")
@@ -248,7 +272,9 @@ def sync_scheduled_repo(repo):
 
 def render_snapshot(repo, config, period, c_t, baseline):
     """Render from one pinned content snapshot, including paths for the response."""
-    period_key = period.isoformat()
+    tree = run_git(["ls-tree", "-rz", c_t, "--", "members/"], cwd=repo).stdout
+    paths = [entry.split("\t", 1)[1] for entry in tree.split("\0") if entry.startswith("100")]
+    by_member = updates_by_member(paths, config, period)
     sources = ["team.yaml"]
     updates = {}
     blockers = []
@@ -258,13 +284,24 @@ def render_snapshot(repo, config, period, c_t, baseline):
         if goals_text is not None:
             sources.append(goals_path)
         goals = parse_goals_text(goals_text or "")
-        update_path = safe_path("members", member.member_id, "updates", period_key + ".md")
-        update_text = file_at(repo, c_t, update_path)
         per_goal = {}
-        if update_text is not None:
-            sources.append(update_path)
-        if update_text:
+        notes = []
+        submitted = False
+        for update_path in by_member.get(member.member_id, []):
+            update_text = run_git(["show", f"{c_t}:{update_path}"], cwd=repo).stdout
             parsed = parse_update_text(update_text)
+            if not parsed["body"]:
+                continue
+            sources.append(update_path)
+            submitted = True
+            if not parsed["goals"] or not any(parsed["sections"].values()):
+                notes.append((Path(update_path).stem, parsed["body"]))
+            else:
+                details = [parsed["extra"]]
+                if parsed["sections"]["下一步"]:
+                    details.append("下一步：" + "；".join(parsed["sections"]["下一步"]))
+                if any(details):
+                    notes.append((Path(update_path).stem, "\n".join(details).strip()))
             for goal_id in parsed["goals"]:
                 per_goal.setdefault(goal_id, {"进展": [], "产出": [], "阻塞": []})
             for section in ("进展", "产出", "阻塞"):
@@ -273,7 +310,7 @@ def render_snapshot(repo, config, period, c_t, baseline):
                         blockers.append("[%s] %s" % (member.member_id, line))
                     for goal_id in parsed["goals"]:
                         per_goal[goal_id][section].append(line)
-        updates[member.member_id] = {"goals": goals, "per_goal": per_goal, "submitted": bool(update_text)}
+        updates[member.member_id] = {"goals": goals, "per_goal": per_goal, "submitted": submitted, "notes": notes}
     updates["__blockers__"] = blockers
 
     ledger_text = file_at(repo, c_t, "actions/ledger.md")
@@ -308,7 +345,7 @@ def main():
     parser.add_argument("--repo", required=True, help="数据仓库本地工作区路径")
     parser.add_argument("--at", help="时点日期 YYYY-MM-DD（默认：团队时区当日；用于确定当前周期）")
     period_group = parser.add_mutually_exclusive_group()
-    period_group.add_argument("--period", help="直接指定期起始日 YYYY-MM-DD（须为真实周期起点，如周一）")
+    period_group.add_argument("--period", help="指定周内任意日期 YYYY-MM-DD")
     period_group.add_argument("--previous-period", action="store_true", help="生成上一完整周期的周报")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--source-ref", help="手动导出读取的版本引用，默认 HEAD")
@@ -338,7 +375,7 @@ def main():
         if args.period:
             if not DATE_RE.match(args.period):
                 raise TeamProgressError("--period 须为 YYYY-MM-DD")
-            period = date.fromisoformat(args.period)
+            period = period_start_for(date.fromisoformat(args.period), config.cadence)
         else:
             at = date.fromisoformat(args.at) if args.at else today_in_zone(config.timezone)
             period = period_start_for(at, config.cadence)
@@ -346,8 +383,6 @@ def main():
             scheduled_period = cadence.get("weekly_report_period", "previous") if isinstance(cadence, dict) else "previous"
             if args.previous_period or (args.scheduled and scheduled_period != "current"):
                 period = period_start_for(period - timedelta(days=1), config.cadence)
-        if period != period_start_for(period, config.cadence):
-            raise TeamProgressError("%s 不是 %s 节奏下的期起始日（周一）" % (period.isoformat(), config.cadence))
 
         state_path = repo / WEEKLY_STATE
         state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {"periods": {}}

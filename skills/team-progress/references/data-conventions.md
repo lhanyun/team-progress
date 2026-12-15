@@ -13,7 +13,7 @@
 │       ├── goals.md           # 阶段目标 G-<member_id>-NN
 │       └── updates/
 │           ├── README.md         # 初始化生成的填写说明
-│           └── <期起始日>.md     # 本期更新；同期沿用同一文件
+│           └── YYYY-MM-DD.md    # 成员按实际日期记录
 ├── meetings/
 │   ├── _state.json            # 会议同步运行状态（机器可读，非成员内容）
 │   └── <会议记录ID>.md        # 智能纪要归档 + 决议/待确认/行动项草稿
@@ -30,7 +30,7 @@
 |---|---|
 | `members/<id>/profile.md`、`goals.md` | 成员本人维护档案，负责人维护目标 |
 | `members/<id>/updates/README.md` | 初始化生成，负责人维护说明 |
-| `members/<id>/updates/<期起始日>.md` | 成员本人按期填写，校验本地提交后直接推送 |
+| `members/<id>/updates/YYYY-MM-DD.md` | 成员本人按期填写，校验本地提交后直接推送 |
 | `meetings/<记录ID>.md`、`meetings/_state.json` | 组会同步任务 |
 | `actions/ledger.md` | 负责人（行动项确认流程） |
 | `weekly/_state.json` | 组周报任务，记录成功响应的源提交和基线 |
@@ -55,26 +55,9 @@
 | 会议记录 ID | `^[0-9]+$` | 不归档，写 `meetings/_state.json` 该记录 `status=validation_error` |
 | 日期 | `^\d{4}-\d{2}-\d{2}$` 且为真实日历日 | 拒绝写入 |
 
-**更新文件命名口径（统一工单与实现）**：文件名 = 报告日期所属更新期的期起始日。`period_start(报告日期)` 按 `team.yaml.timezone` 与 `cadence.update` 计算（weekly 以周一为周期起点）。成员提交属于当前更新期时，文件名必须是 `period_start(今日)`。
-
 ## 更新文件格式
 
-头部 YAML + 四个章节（模板见 templates/update.md）：
-
-```markdown
----
-goals:
-  - G-alice-01
----
-## 进展
-- …（必填非空）
-## 产出
-- …（可空）
-## 阻塞
-- …（可空）
-## 下一步
-- …（必填非空）
-```
+在个人 `updates/` 目录下按实际日期保存 Markdown 文件。正文自由填写，沿用旧模板时可保留原有目标关联。按文件名日期从周一到周日汇总，同一周可有多份记录。
 
 ## 状态文件
 

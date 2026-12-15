@@ -914,6 +914,31 @@ def test_f2_state_key(tmp):
 
 
 def test_f1_direct_updates(tmp):
+    mixed = TEAM_YAML_TWO_DIM.replace("info_dimensions:", "  - member_id: bob\n    name: Bob\ninfo_dimensions:")
+    daily = new_repo(tmp, "daily", team_yaml=mixed)
+    write(daily / "actions/ledger.md", "# 行动项")
+    commit_all(daily, "ledger")
+    start = git("rev-parse", "HEAD", cwd=daily).stdout.strip()
+    for day in range(23, 30):
+        write(daily / f"members/alice/updates/2026-11-{day}.md", f"完成实验 {day}")
+    commit_all(daily, "daily updates")
+    result = run_py("check_update.py", "--repo", daily, "--base", start, "--at", "2026-12-01")
+    check("允许补交整周自由格式更新", result.returncode == 0, result.stdout + result.stderr)
+    write(daily / "members/bob/updates/2026-11-24.md", "---\n整理笔记")
+    write(daily / "members/bob/updates/2026-11-26.md", "## 今日总结\n完成调研")
+    commit_all(daily, "Bob updates")
+    result = run_py("query.py", "recent", "--local", "--repo", daily, "--brief")
+    entries = json.loads(result.stdout)
+    check("简洁问答覆盖所有成员和日期，隐藏 Git 诊断",
+          len(entries) == 10 and "完成实验 29" in result.stdout and "完成调研" in result.stdout
+          and "commit" not in result.stdout and "truncated" not in result.stdout)
+    result = run_py("query.py", "member", "--member", "Bob", "--period", "2026-11-25",
+                    "--local", "--repo", daily, "--brief")
+    check("成员问答按周筛选多日更新", len(json.loads(result.stdout)) == 2 and "完成实验" not in result.stdout)
+    result = run_py("render_weekly.py", "--repo", daily, "--period", "2026-11-25", "--dry-run")
+    check("跨成员汇总自由文本和 Markdown 分隔线", "整理笔记" in result.stdout and "完成调研" in result.stdout
+          and "完成实验 23" in result.stdout and "完成实验 29" in result.stdout, result.stderr)
+
     repo = new_repo(tmp, "f1-repo", team_yaml=TEAM_YAML_TWO_DIM)
     init = run_py("init_repo.py", "--repo", repo, "--json")
     if init.returncode:
@@ -1052,9 +1077,9 @@ def test_scheduled_weekly_response(tmp):
     write(seed / "members/alice/updates/2026-11-30.md",
           update_file("alice", "2026-11-30", ["G-alice-01"]))
     commit_all(seed, "next-cycle progress")
-    invalid = "members/alice/updates/2026-11-29.md"
-    write(seed / invalid, update_file("alice", "2026-11-29", ["G-alice-01"]))
-    commit_all(seed, "invalid Sunday filename")
+    sunday = "members/alice/updates/2026-11-29.md"
+    write(seed / sunday, "## 今日总结\n周日完成调研，等待反馈。")
+    commit_all(seed, "Sunday progress")
     git("push", "origin", "main", cwd=seed)
     content = git("rev-parse", "HEAD", cwd=seed).stdout.strip()
 
@@ -1069,9 +1094,10 @@ def test_scheduled_weekly_response(tmp):
           and content in p.stdout and "查看详情" in p.stdout
           and git("rev-parse", "HEAD", cwd=clone).stdout.strip() == content
           and not git("status", "--porcelain", cwd=clone).stdout.strip(), p.stderr)
-    check("只列所选周期提交，周日命名做诊断",
+    check("同周兼容周一模板和周日自由进展，排除下周",
           "next-cycle progress" not in p.stdout
-          and "WARN: period_mismatch" in p.stdout and invalid in p.stdout, p.stderr)
+          and "WARN: period_mismatch" not in p.stdout and sunday in p.stdout
+          and "周日完成调研" in p.stdout and "完成初稿" in p.stdout, p.stderr)
 
     p = run()
     check("定时周报直接响应，只写周期状态",
@@ -1092,6 +1118,12 @@ def test_scheduled_weekly_response(tmp):
     check("没有周报文件时，问答按成功状态还原同一份周报",
           document.get("path") == "weekly/_state.json" and document.get("source_commit") == content
           and document.get("text") == p.stdout and wanted in document.get("source_paths", []), q.stderr)
+
+    brief = run_py("query.py", "weekly", "--repo", reader, "--brief", "--period", "2026-11-29")
+    check("周内任意日期可查同周简报，省略提交与诊断",
+          brief.returncode == 0 and "周日完成调研" in brief.stdout
+          and content not in brief.stdout and "提交明细" not in brief.stdout and "诊断" not in brief.stdout,
+          brief.stderr)
 
     git("remote", "set-url", "origin", str(Path(tmp) / "missing-scheduled-remote.git"), cwd=clone)
     before = state_path.read_bytes()

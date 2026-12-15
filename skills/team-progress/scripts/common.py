@@ -195,7 +195,7 @@ def validate_date(value: str) -> date:
 
 
 # ---------------------------------------------------------------------------
-# 更新期计算（N7：文件名 = 报告日期所属更新期的期起始日）
+# 按更新日期计算所属周
 # ---------------------------------------------------------------------------
 
 SUPPORTED_CADENCE = ("weekly",)
@@ -649,35 +649,45 @@ def _content_lines(lines):
 
 
 def parse_update_text(text: str) -> dict:
-    """解析成员更新文件：YAML 头部 + `## 章节`。
-
-    返回 {member, period, goals[], sections{进展/产出/阻塞/下一步: [行]}}。
-    """
+    """保留自由正文，兼容带目标和固定章节的旧模板。"""
     lines = text.splitlines()
     front, rest = {}, lines
     if lines and lines[0].strip() == "---":
         for idx in range(1, len(lines)):
-            if lines[idx].strip() == "---":
-                front = load_yaml_text("\n".join(lines[1:idx])) or {}
-                rest = lines[idx + 1 :]
-                break
-        else:
-            raise ConfigError("更新文件缺少 YAML 头部结束符 ---")
+            if lines[idx].strip() != "---":
+                continue
+            try:
+                header = load_yaml_text("\n".join(lines[1:idx]))
+            except (TeamProgressError, ValueError):
+                break  # Markdown 分隔线也可以是正文
+            if isinstance(header, dict) and header.keys() & {"member", "period", "goals"}:
+                front, rest = header, lines[idx + 1:]
+            break
     goals = front.get("goals") or []
     if isinstance(goals, str):
         goals = [goals]
+    if not isinstance(goals, list):
+        goals = []
+    body = "\n".join(rest).strip()
     sections = {key: [] for key in UPDATE_SECTIONS}
     current = None
+    extra = []
     for line in rest:
         if line.startswith("## "):
             heading = line[3:].strip()
             current = heading if heading in UPDATE_SECTIONS else None
+            if not current:
+                extra.append(line)
             continue
         if line.startswith("#"):
             continue
         if current is not None:
             sections[current].extend(_content_lines([line]))
+        elif not line.strip().startswith("<!--"):
+            extra.append(line)
     return {
+        "body": body,
+        "extra": "\n".join(extra).strip(),
         "member": front.get("member"),
         "period": front.get("period"),
         "goals": [str(g) for g in goals],

@@ -11,10 +11,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from common import (
-    GitError, TeamProgressError, WEEKLY_STATE, load_json, load_yaml_text, parse_team_config, redact, run_git,
-    validate_date, validate_member_id, validate_record_id, write_json_atomic,
+    GitError, TeamProgressError, WEEKLY_STATE, load_json, parse_goals_text, parse_team_config,
+    parse_update_text, period_start_for, redact, run_git, validate_date, validate_record_id, write_json_atomic,
 )
-from render_weekly import render_snapshot, with_source_files
+from render_weekly import render_snapshot, updates_by_member, with_source_files
 
 
 PERIOD = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
@@ -97,42 +97,30 @@ def read_file(repo, commit, path):
     return run_git(["show", f"{commit}:{path}"], cwd=repo, timeout=5).stdout
 
 
-def resolve_member(repo, commit, query):
-    config = load_yaml_text(read_file(repo, commit, "team.yaml"))
-    if not isinstance(config, dict):
-        raise TeamProgressError("team.yaml 顶层结构须为映射。")
-    members = config.get("members") or []
-    if not isinstance(members, list) or any(
-        not isinstance(member, dict) or not isinstance(member.get("member_id"), str)
-        for member in members
-    ):
-        raise TeamProgressError("team.yaml 的成员名册格式无效。")
-    if any(member["member_id"] == query for member in members):
-        return query
-    matches = [member["member_id"] for member in members if member.get("name") == query]
-    if len(matches) != 1:
-        raise TeamProgressError("成员姓名没有唯一匹配。请提供 member_id。")
-    return matches[0]
-
-
-def select_files(args, repo, commit, files):
+def select_files(args, files, config):
     if args.mode == "actions":
         return [LEDGER]
     if args.mode == "meeting":
         path = f"meetings/{args.record}.md"
         return [path] if path in files else []
     if args.mode == "weekly":
-        return dated_files(files, WEEKLY, args.period)
+        week = period_start_for(validate_date(args.period), "weekly") if args.period else None
+        return dated_files(files, WEEKLY, week.isoformat() if week else None)
+    period = period_start_for(validate_date(args.period), config.cadence) if args.period else None
     if args.mode == "member":
-        member = resolve_member(repo, commit, args.member)
-        validate_member_id(member)
-        paths = [path for path in files if path.startswith(f"members/{member}/")]
-        return dated_files(paths, UPDATE, args.period)
-    return (
-        dated_files(files, WEEKLY, args.period)
-        + dated_files(files, UPDATE, args.period)
-        + [LEDGER]
-    )
+        member = config.member_by_id(args.member)
+        if not member:
+            matches = [item for item in config.members if item.name == args.member]
+            if len(matches) != 1:
+                raise TeamProgressError("成员姓名没有唯一匹配。请提供 member_id。")
+            member = matches[0]
+        files = [path for path in files if path.startswith(f"members/{member.member_id}/")]
+    grouped = updates_by_member(files, config, period)
+    paths = [path for group in grouped.values() for path in group]
+    if args.mode == "member":
+        return paths
+    week = period.isoformat() if period else None
+    return dated_files(files, WEEKLY, week) + paths + [LEDGER]
 
 
 def answer_data(args, repo, commit, files, source):
@@ -144,12 +132,13 @@ def answer_data(args, repo, commit, files, source):
             if isinstance(entry, dict) and entry.get("output") == "response"
             and entry.get("last_success") and entry.get("last_source_commit")
         }
-    paths = select_files(args, repo, commit, files | response_runs.keys())
-    selected = paths[:8]
-    if args.mode == "recent" and LEDGER not in selected:
-        selected[-1] = LEDGER
+    team = None
+    if args.mode in ("recent", "member"):
+        team = parse_team_config(read_file(repo, commit, "team.yaml"))
+    paths = select_files(args, files | response_runs.keys(), team)
     documents = []
-    for path in selected:
+    members = {}
+    for path in paths:
         if path in response_runs:
             entry = response_runs[path]
             period = validate_date(WEEKLY.fullmatch(path)[1])
@@ -162,23 +151,67 @@ def answer_data(args, repo, commit, files, source):
         else:
             raw = read_file(repo, commit, path)
             document = {"path": path}
-        limit = 2000 if args.mode == "recent" and UPDATE.fullmatch(path) else 8000
+        match = UPDATE.fullmatch(path)
+        if match:
+            member_id = path.split("/")[1]
+            if member_id not in members:
+                goal_path = f"members/{member_id}/goals.md"
+                goals = parse_goals_text(read_file(repo, commit, goal_path)) if goal_path in files else []
+                members[member_id] = {
+                    "name": redact(team.member_by_id(member_id).name or member_id),
+                    "goals": {goal["id"]: redact(goal["title"]) for goal in goals if goal["title"]},
+                }
+        limit = 2000 if args.mode == "recent" and match else 8000
         documents.append({**document, "text": redact(raw[:limit]), "truncated": len(raw) > limit})
     return {
         "source": source,
         "commit": commit,
         "documents": documents,
-        "omitted_files": len(paths) - len(selected),
+        "members": members,
+        "omitted_files": 0,
     }
+
+
+def brief_answer_data(result):
+    """日常问答只给 Agent 业务内容，完整模式保留来源和诊断。"""
+    entries = []
+    for doc in result["documents"]:
+        path = doc["path"]
+        text = doc["text"]
+        match = UPDATE.fullmatch(path)
+        if match:
+            member = result["members"][path.split("/")[1]]
+            update = parse_update_text(text)
+            goals = member["goals"]
+            linked = [goals[key] for key in update["goals"] if key in goals]
+            entry = {"name": member["name"], "date": match[1], "update": update["body"]}
+            if linked:
+                entry["linked_goals"] = linked
+            elif goals:
+                entry["possible_goals"] = list(goals.values())
+        elif path.startswith("weekly/"):
+            body = text.split("\n## 提交明细\n", 1)[0]
+            body = "\n".join(line for line in body.splitlines()
+                             if not line.startswith(("- 源 commit:", "- 基线 commit:")))
+            entry = {"weekly": body}
+        elif path == LEDGER:
+            entry = {"actions": text}
+        else:
+            entry = {"meeting": text}
+        if doc["truncated"]:
+            entry["partial"] = True
+        entries.append(entry)
+    return entries
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bind", "recent", "weekly", "member", "actions", "meeting"))
     parser.add_argument("--repo", help="本地数据仓克隆路径")
-    parser.add_argument("--period", help="更新期起始日 YYYY-MM-DD")
+    parser.add_argument("--period", help="周内任意日期 YYYY-MM-DD")
     parser.add_argument("--member", help="成员姓名或 ID")
     parser.add_argument("--record", help="会议记录 ID")
+    parser.add_argument("--brief", action="store_true", help="日常问答仅输出业务内容")
     parser.add_argument("--local", action="store_true", help="明确只读本地 HEAD，跳过远端刷新")
     args = parser.parse_args()
     if args.mode == "bind" and not args.repo:
@@ -207,6 +240,8 @@ def main():
         else:
             with refresh_snapshot(repo) as (repo, commit, files):
                 result = answer_data(args, repo, commit, files, "remote")
+        if args.brief:
+            result = brief_answer_data(result)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except (OSError, ValueError, TeamProgressError) as exc:
