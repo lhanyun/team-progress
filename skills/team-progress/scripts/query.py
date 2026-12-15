@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from common import (
-    GitError, TeamProgressError, WEEKLY_STATE, load_json, parse_goals_text, parse_team_config,
+    GitError, TeamProgressError, WEEKLY_STATE, load_json, parse_goals_text, parse_ledger_text, parse_team_config,
     parse_update_text, period_start_for, redact, run_git, validate_date, validate_record_id, write_json_atomic,
 )
 from render_weekly import render_snapshot, updates_by_member, with_source_files
@@ -195,7 +195,10 @@ def brief_answer_data(result):
                              if not line.startswith(("- 源 commit:", "- 基线 commit:")))
             entry = {"weekly": body}
         elif path == LEDGER:
-            entry = {"actions": text}
+            entry = {"actions": [
+                {key: action[key] for key in ("id", "item", "owner", "due", "status")}
+                for action in parse_ledger_text(text)
+            ]}
         else:
             entry = {"meeting": text}
         if doc["truncated"]:

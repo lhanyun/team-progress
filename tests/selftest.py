@@ -916,8 +916,6 @@ def test_f2_state_key(tmp):
 def test_f1_direct_updates(tmp):
     mixed = TEAM_YAML_TWO_DIM.replace("info_dimensions:", "  - member_id: bob\n    name: Bob\ninfo_dimensions:")
     daily = new_repo(tmp, "daily", team_yaml=mixed)
-    write(daily / "actions/ledger.md", "# 行动项")
-    commit_all(daily, "ledger")
     start = git("rev-parse", "HEAD", cwd=daily).stdout.strip()
     for day in range(23, 30):
         write(daily / f"members/alice/updates/2026-11-{day}.md", f"完成实验 {day}")
@@ -930,7 +928,8 @@ def test_f1_direct_updates(tmp):
     result = run_py("query.py", "recent", "--local", "--repo", daily, "--brief")
     entries = json.loads(result.stdout)
     check("简洁问答覆盖所有成员和日期，隐藏 Git 诊断",
-          len(entries) == 10 and "完成实验 29" in result.stdout and "完成调研" in result.stdout
+          len(entries) == 10 and entries[-1] == {"actions": []}
+          and "完成实验 29" in result.stdout and "完成调研" in result.stdout
           and "commit" not in result.stdout and "truncated" not in result.stdout)
     result = run_py("query.py", "member", "--member", "Bob", "--period", "2026-11-25",
                     "--local", "--repo", daily, "--brief")
