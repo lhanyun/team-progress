@@ -1,8 +1,8 @@
-# 其他 Agent 移植指南（docs/porting-guide.md）
+# 在其他 Agent 中安装和配置 team-progress
 
 核心 Skill 可整体复用：`skills/team-progress/` 为纯标准库 Python 3 + 文档流程，不含宿主耦合。
 
-## 移植步骤（AC-4 口径：至少跑通前置检查与手动汇总；AC-9 同入口）
+## 安装与配置步骤
 
 1. **获取核心 Skill**：优先走同一「一句话安装」入口（AC-9 口径）——读取源仓根目录 `llms.txt`（https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt）按其 Agent 安装指令执行，并以 `--skills-dir <目标宿主技能目录>` 显式落点；或直接复用 `host-adapters/workbuddy/install.sh`（安装语义与其他宿主无关）——
    - 版本固定：`bash install.sh --ref <完整 40 位十六进制 commit SHA> [--skills-dir <目标目录>]`（M3：分支名/短 SHA 一律拒绝），`--src` 可指向其他源仓镜像；

@@ -45,4 +45,4 @@ preflight 以 stdio JSON-RPC 执行 initialize → tools/list → tools/call（�
 2. 调度：注册两个定时任务，或提供可导入/粘贴配置并如实标记未启用。
 3. 提交入口：给成员本地克隆和推送权限，校验本人本期更新；网页入口复用相同校验。
 4. 通道：任务输出可被负责人读到（复核清单/增回指令）。
-5. 运行 `preflight.py` 全项通过后初始化；完整移植步骤见 docs/porting-guide.md。
+5. 运行 `preflight.py` 全项通过后初始化；其他 Agent 的完整安装与配置步骤见 docs/porting-guide.md。

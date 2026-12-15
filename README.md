@@ -16,7 +16,7 @@
 
 > 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt，按说明安装，并用 `--skills-dir` 指定你使用的 Skill 目录。
 
-也可以从 [release 分支](https://github.com/lhanyun/team-progress/tree/release) 下载整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。会议接入和定时任务取决于 Agent 的能力，配置见[其他 Agent 接入指南](docs/porting-guide.md)。
+也可以从 [release 分支](https://github.com/lhanyun/team-progress/tree/release) 下载整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。会议接入和定时任务取决于 Agent 的能力，配置见[其他 Agent 安装与配置](docs/porting-guide.md)。
 
 <details>
 <summary>终端安装命令</summary>
