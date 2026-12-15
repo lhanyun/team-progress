@@ -1,14 +1,25 @@
 # team-progress
 
-跟进团队目标、每周进展、组会纪要和行动项的通用 Agent Skill。
+用 Agent 跟进团队目标、成员周进展、组会纪要和行动项。适合导师和学生，也适合负责人和项目成员。团队数据存放在独立的私有 Git 仓库。
 
-## 一句话安装（WorkBuddy）
+## 1. 怎么安装
 
-向 WorkBuddy 发送下面这句话。公开源码可匿名访问。
+### WorkBuddy
+
+把这句话发给 WorkBuddy。安装公开 Skill 无需 GitHub Token。
 
 > 帮我安装 team-progress：读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt 并按它完成安装。
 
-也可以复制以下命令到终端。
+### 其他 Agent
+
+如果 Agent 支持 Skill 和终端，把这句话发给它。
+
+> 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt，按说明安装，并用 `--skills-dir` 指定你使用的 Skill 目录。
+
+也可以从 [release 分支](https://github.com/lhanyun/team-progress/tree/release) 下载整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。会议接入和定时任务取决于 Agent 的能力，配置见[其他 Agent 接入指南](docs/porting-guide.md)。
+
+<details>
+<summary>终端安装命令</summary>
 
 ```bash
 (
@@ -35,24 +46,31 @@
 )
 ```
 
-安装后按[首次配置](skills/team-progress/references/init.md)设置团队数据仓、名册、目标、会议和调度。名册只需填写姓名，初始化会分配成员编号。
+其他 Agent 使用终端命令时，在最后一行的安装器参数中加上 `--skills-dir "<目标 Skill 目录>"`。
 
-## 使用说明
+</details>
 
-「团队目标与进展跟进」Skill：成员更新、组会纪要、待办与组周报全部落在**独立的团队私有 Git 数据仓库**；本仓库只存 Skill、模板与示例，不存团队数据与密钥。
+## 2. 需要准备什么
 
-```text
-skills/team-progress/      核心 Skill（宿主无关，纯标准库）
-  SKILL.md                 入口：日常问答与主要流程
-  references/              init / data-conventions / member-updates / meeting-sync / weekly-report / host-adapters
-  templates/               team.yaml、profile、goals、update、meeting、ledger、weekly 模板
-  scripts/                 preflight.py · create_data_repo.py · init_repo.py · first_push.py · check_update.py · render_weekly.py · mcp_call.py · common.py
-  examples/                师生（teacher-student）与管理者—成员（manager-member）两套示例
-host-adapters/             宿主适配：workbuddy/（install.sh、install.md、mcp.md、tasks.json）
-docs/                      porting-guide.md（移植到其他 Agent）· ops-runbook.md（运维与验收）
-tests/                     selftest.py（自检套件：`python3 tests/selftest.py`）
-llms.txt                   Agent 安装入口（一句话安装读这里）
-```
+- **本机工具**。自动安装需要 Git、Python 3 和 curl，使用 Skill 需要 Git 和 Python 3。
+- **私有 Git 数据仓**。可以复用已有仓库，也可以在首次初始化时创建。负责人和需要提交进展的成员要有相应的读写权限。
+- **成员姓名和阶段目标**。名册只填姓名即可，成员编号由 Skill 分配。目标由负责人设定。
+- **按需准备会议和调度**。开启组会同步时，准备会议号和可读取智能纪要的腾讯会议账号。启用定时任务时，确认团队时区和组会同步、周报的时间。
+
+安装完成后，发给 Agent 这句话。详细流程见[首次配置](skills/team-progress/references/init.md)。
+
+> 请使用 team-progress 帮我初始化团队。先和我确认私有 Git 数据仓，再引导我填写成员姓名、阶段目标，以及需要启用的会议和定时任务。
+
+## 3. 怎么用
+
+| 场景 | 怎么做 |
+| --- | --- |
+| **老师或负责人查进度** | 在对话中引用 `team-progress`，问「最近有什么进展？」「某位成员有哪些阻塞？」或「给我上一期周报」。Skill 读取 Git 远端最新提交，并在回答中标出来源。 |
+| **学生或成员交周进展** | 在私有数据仓的个人 `updates/` 目录里，每周按周起始日新建一个 Markdown 文件，填写关联目标、进展和下一步。校验通过后直接推送，无需发 PR。见[成员提交说明](skills/team-progress/references/member-updates.md)。 |
+| **同步组会、跟进行动项** | 开启组会同步后，Skill 按记录去重并归档可共享的纪要。负责人确认行动项的负责人和期限后，再将其写入台账。 |
+| **定时看周报** | 启用组周报后，任务先同步 Git，再汇总目标进展、阻塞、逾期和下周期行动。周报正文直接出现在任务响应中，并附 Git 来源供查阅。 |
+
+场景示例 · [导师与学生](skills/team-progress/examples/teacher-student/) · [负责人与成员](skills/team-progress/examples/manager-member/)
 
 ## 许可证
 
