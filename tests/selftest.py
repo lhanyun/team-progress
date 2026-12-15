@@ -1708,7 +1708,7 @@ def test_smoke(tmp):
 LLMS_TXT = ROOT / "llms.txt"
 README_MD = ROOT / "README.md"
 INSTALL_MD = ROOT / "host-adapters" / "workbuddy" / "install.md"
-EQ_CMD_MARKER = "# team-progress 等价 Shell 命令（与 README.md / llms.txt 同步修改）"
+EQ_CMD_MARKER = "# team-progress 安装命令"
 PUBLIC_SOURCE = "https://github.com/lhanyun/team-progress.git"
 RAW_BASE = "https://raw.githubusercontent.com/lhanyun/team-progress"
 PROMPT_HEAD = f"帮我安装 team-progress：读取 {RAW_BASE}/main/llms.txt 并按它完成安装。"
@@ -1730,9 +1730,9 @@ def extract_eq_cmd(path):
 def test_ai14_contract():
     docs = [p.read_text(encoding="utf-8") for p in (README_MD, LLMS_TXT, INSTALL_MD)]
     readme, instructions, workbuddy = docs
-    command = extract_eq_cmd(README_MD)
-    check("公开安装命令在 README 和 llms.txt 中一致",
-          bool(command) and command == extract_eq_cmd(LLMS_TXT))
+    command = extract_eq_cmd(LLMS_TXT)
+    check("README 仅提供安装提示词，完整安装命令由 llms.txt 提供",
+          bool(command) and "```bash" not in readme and EQ_CMD_MARKER not in readme)
     check("README 和 WorkBuddy 使用同一 GitHub 安装提示",
           PROMPT_HEAD in readme and PROMPT_HEAD in workbuddy)
     check("安装命令只解析稳定标签并使用完整提交下载",

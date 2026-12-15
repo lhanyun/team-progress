@@ -22,7 +22,7 @@ GitHub 请求失败时报告具体原因和失败步骤。无法读取 raw 时�
 
 ```bash
 (
-  # team-progress 等价 Shell 命令（与 README.md / llms.txt 同步修改）
+  # team-progress 安装命令
   set -eu
   SOURCE="https://github.com/lhanyun/team-progress.git"
   RAW="https://raw.githubusercontent.com/lhanyun/team-progress"
