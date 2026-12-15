@@ -18,7 +18,7 @@ description: 团队目标与进展跟进。用于快速查询近期进展、成�
 
 | 仓库 | 存放内容 |
 |---|---|
-| Skill 源码仓库（本仓库） | SKILL.md、references/、templates/、scripts/、examples/、host-adapters/、docs/ |
+| Skill 源码仓库（本仓库） | SKILL.md、references/、templates/、scripts/、examples/、host-adapters/ |
 | 团队数据仓库（独立私有 Git 仓库） | team.yaml、members/、meetings/、actions/、weekly/ 与两个 _state.json 状态文件 |
 
 密钥只存放宿主凭证配置，禁止写入 Git、日志或 Skill 文件。

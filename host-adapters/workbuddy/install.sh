@@ -273,13 +273,11 @@ STAGED="$TMP_DIR/skills/$SKILL_NAME"
 [ -f "$STAGED/scripts/first_push.py" ] || die "源仓中缺少 skills/$SKILL_NAME/scripts/first_push.py"
 
 # 随技能发布运行文档和宿主任务模板，保证安装后引用的路径在技能根目录内可读。
-mkdir -p "$STAGED/host-adapters/workbuddy" "$STAGED/docs" || die "无法创建宿主适配目录"
+mkdir -p "$STAGED/host-adapters/workbuddy" || die "无法创建宿主适配目录"
 for adapter_file in install.md mcp.md tasks.json; do
   cp "$TMP_DIR/host-adapters/workbuddy/$adapter_file" "$STAGED/host-adapters/workbuddy/" \
     || die "安装包缺少 WorkBuddy 适配文件：${adapter_file}"
 done
-cp "$TMP_DIR/docs/ops-runbook.md" "$TMP_DIR/docs/porting-guide.md" "$STAGED/docs/" \
-  || die "安装包缺少运行或移植说明"
 
 # ---------------------------------------------------------------------------
 # 安装自检：核心脚本 --help 退出码 0（纯标准库可运行）

@@ -865,7 +865,6 @@ def test_lint_default_branch_wording(tmp):
     targets += [ROOT / "skills/team-progress/SKILL.md"]
     for pattern in ("*.md", "*.sh", "*.json"):
         targets += sorted((ROOT / "host-adapters").rglob(pattern))
-    targets += sorted((ROOT / "docs").glob("*.md"))
     targets += sorted((ROOT / "skills/team-progress/scripts").glob("*.py"))
     bad = []
     for path in targets:
@@ -1453,10 +1452,10 @@ def test_ac5_install_sh(tmp):
           and '"commit": "%s"' % head in marker, p.stdout[:80])
     installed = skills / "team-progress"
     task_config = installed / "host-adapters/workbuddy/tasks.json"
-    check("安装包含 WorkBuddy 适配文件与运行手册",
+    check("安装包含 WorkBuddy 适配文件和两个任务模板",
           all((installed / name).is_file() for name in (
-              "host-adapters/workbuddy/install.md", "host-adapters/workbuddy/mcp.md",
-              "docs/ops-runbook.md"))
+              "host-adapters/workbuddy/install.md", "host-adapters/workbuddy/mcp.md"))
+          and not (installed / "docs").exists()
           and task_config.is_file()
           and len(json.loads(task_config.read_text(encoding="utf-8"))["tasks"]) == 2)
 

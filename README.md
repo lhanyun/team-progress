@@ -16,7 +16,7 @@
 
 > 帮我安装 team-progress。请读取 https://raw.githubusercontent.com/lhanyun/team-progress/release/llms.txt，按说明安装，并用 `--skills-dir` 指定你使用的 Skill 目录。
 
-也可以从 [release 分支](https://github.com/lhanyun/team-progress/tree/release) 下载整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。会议接入和定时任务取决于 Agent 的能力，配置见[其他 Agent 安装与配置](docs/porting-guide.md)。
+也可以从 [release 分支](https://github.com/lhanyun/team-progress/tree/release) 下载整个 `skills/team-progress/` 目录，放到 Agent 的 Skill 目录。如果 Agent 不支持定时任务，可以在对话里手动生成周报。同步组会需要 Agent 能读取腾讯会议智能纪要。
 
 <details>
 <summary>终端安装命令</summary>
@@ -46,16 +46,16 @@
 )
 ```
 
-其他 Agent 使用终端命令时，在最后一行的安装器参数中加上 `--skills-dir "<目标 Skill 目录>"`。
+其他 Agent 使用终端命令时，在以 `bash "$TMP"` 开头的命令末尾加上 `--skills-dir "<目标 Skill 目录>"`。
 
 </details>
 
 ## 2. 需要准备什么
 
 - **本机工具**。自动安装需要 Git、Python 3 和 curl，使用 Skill 需要 Git 和 Python 3。
-- **私有 Git 数据仓**。可以复用已有仓库，也可以在首次初始化时创建。负责人和需要提交进展的成员要有相应的读写权限。
+- **私有 Git 数据仓**。可以提供任意有读写权限的私有 Git 仓库地址，也可以在初始化时确认账号和仓名，由 Agent 在 GitHub 创建私有仓库。提交进展的成员需要默认分支的推送权限。
 - **成员姓名和阶段目标**。名册只填姓名即可，成员编号由 Skill 分配。目标由负责人设定。
-- **按需准备会议和调度**。开启组会同步时，准备会议号和可读取智能纪要的腾讯会议账号。启用定时任务时，确认团队时区和组会同步、周报的时间。
+- **按需准备会议和调度**。开启组会同步时，准备会议号和可读取智能纪要的腾讯会议账号。定时任务默认按团队时区每天 09:00 同步组会，每周一 08:00 汇总上一周的进展。初始化时可以调整时间。
 
 安装完成后，发给 Agent 这句话。详细流程见[首次配置](skills/team-progress/references/init.md)。
 
